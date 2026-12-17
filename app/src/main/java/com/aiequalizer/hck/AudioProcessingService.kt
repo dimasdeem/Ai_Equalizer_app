@@ -1,4 +1,4 @@
-package com.arshilgenius.aiequilizer
+package com.aiequalizer.hck
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -24,7 +24,7 @@ class AudioProcessingService : Service() {
 
     companion object {
         const val TAG = "AudioProcessingService"
-        const val ACTION_STOP = "com.arshilgenius.aiequilizer.ACTION_STOP_FROM_NOTIFICATION"
+        const val ACTION_STOP = "com.aiequalizer.hck.ACTION_STOP_FROM_NOTIFICATION"
         const val EXTRA_CONNECTED_APP_LABEL = "extra_connected_app_label"
         private const val CHANNEL_ID = "audio_processing"
         private const val NOTIFICATION_ID = 1001

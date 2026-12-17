@@ -1,4 +1,4 @@
-package com.arshilgenius.aiequilizer
+package com.aiequalizer.hck
 
 import android.app.Activity
 import android.app.Application

@@ -1,4 +1,4 @@
-package com.arshilgenius.aiequilizer
+package com.aiequalizer.hck
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -8,7 +8,15 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
 import com.google.gson.JsonElement
+import com.google.gson.JsonParser
 import java.lang.reflect.Type
+
+data class StoredEqProfile(
+    var name: String = "",
+    var values: MutableList<Float> = mutableListOf(),
+    var limiterEnabled: Boolean = false,
+    var limiterThreshold: Float = -3f
+)
 
 class PreferenceManager private constructor(context: Context) {
 
@@ -299,6 +307,54 @@ class PreferenceManager private constructor(context: Context) {
         if (backup.customPreset.isNotEmpty()) saveCustomPresets(backup.customPreset)
     }
 
+
+    fun getEqProfiles(): MutableList<StoredEqProfile> {
+        val raw = prefs.getString(KEY_EQ_PROFILES, null) ?: return mutableListOf()
+        return runCatching {
+            val root = JsonParser.parseString(raw)
+            if (!root.isJsonArray) return@runCatching mutableListOf<StoredEqProfile>()
+            val result = mutableListOf<StoredEqProfile>()
+            root.asJsonArray.forEach { element ->
+                if (element.isJsonObject) {
+                    val obj = element.asJsonObject
+                    val name = obj.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
+                    if (name.isNotEmpty() && !name.equals("Flat", true)) {
+                        val values = MutableList(AudioProcessingManager.BAND_COUNT) { 0f }
+                        obj.get("values")?.takeIf { it.isJsonArray }?.asJsonArray?.forEachIndexed { index, value ->
+                            if (index < AudioProcessingManager.BAND_COUNT && value.isJsonPrimitive) {
+                                val gain = runCatching { value.asFloat }.getOrNull() ?: 0f
+                                values[index] = if (gain.isFinite()) gain.coerceIn(AudioProcessingManager.MIN_GAIN, AudioProcessingManager.MAX_GAIN) else 0f
+                            }
+                        }
+                        val limiterOn = obj.get("limiterEnabled")?.takeIf { it.isJsonPrimitive }?.let { el ->
+                            runCatching { el.asBoolean }.getOrDefault(false)
+                        } ?: false
+                        val threshold = obj.get("limiterThreshold")?.takeIf { it.isJsonPrimitive }?.let { el ->
+                            runCatching { el.asFloat }.getOrNull()
+                        }?.takeIf { it.isFinite() }?.coerceIn(-30f, 0f) ?: -3f
+                        result.add(StoredEqProfile(name, values, limiterOn, threshold))
+                    }
+                }
+            }
+            result
+        }.getOrDefault(mutableListOf())
+    }
+
+    fun saveEqProfiles(profiles: List<StoredEqProfile>) {
+        val clean = profiles.filter { it.name.isNotBlank() && !it.name.equals("Flat", true) }.map { profile ->
+            val values = MutableList(AudioProcessingManager.BAND_COUNT) { index ->
+                profile.values.getOrElse(index) { 0f }.coerceIn(AudioProcessingManager.MIN_GAIN, AudioProcessingManager.MAX_GAIN)
+            }
+            StoredEqProfile(
+                name = profile.name.trim(),
+                values = values,
+                limiterEnabled = profile.limiterEnabled,
+                limiterThreshold = profile.limiterThreshold.coerceIn(-30f, 0f)
+            )
+        }
+        prefs.edit { putString(KEY_EQ_PROFILES, gson.toJson(clean)) }
+    }
+
     fun getRecapEvents(): MutableList<RecapEvent> {
         val raw = prefs.getString(KEY_RECAP_EVENTS, null) ?: return mutableListOf()
         return runCatching {
@@ -397,6 +453,7 @@ class PreferenceManager private constructor(context: Context) {
         private const val KEY_PARAMETRIC_BANDS = "parametric_bands_json"
         private const val KEY_CUSTOM_PRESET = "custom_preset"
         private const val KEY_SAVED_PROFILES = "saved_profiles"
+        private const val KEY_EQ_PROFILES = "eq_profiles_31"
         private const val KEY_RECAP_EVENTS = "recap_events"
 
         @Volatile private var instanceRef: PreferenceManager? = null

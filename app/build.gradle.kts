@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.arshilgenius.aiequilizer"
+    namespace = "com.aiequalizer.hck"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.arshilgenius.aiequilizer"
+        applicationId = "com.aiequalizer.hck"
         minSdk = 29
         targetSdk = 36
         versionCode = 62

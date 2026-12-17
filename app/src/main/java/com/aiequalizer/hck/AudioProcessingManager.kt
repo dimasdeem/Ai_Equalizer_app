@@ -1,4 +1,4 @@
-package com.arshilgenius.aiequilizer
+package com.aiequalizer.hck
 
 import android.content.Context
 import android.content.Intent
@@ -17,9 +17,14 @@ data class DspStatus(
 object AudioProcessingManager {
 
     const val BAND_COUNT = 31
-    const val MIN_GAIN = -15f
-    const val MAX_GAIN = 15f
+    const val MIN_GAIN = -48f
+    const val MAX_GAIN = 48f
     private const val EFFECT_PRIORITY = 1000
+    private const val LIMITER_MIN_THRESHOLD = -30f
+    private const val LIMITER_MAX_THRESHOLD = 0f
+    private const val LIMITER_ATTACK_MS = 10f
+    private const val LIMITER_RELEASE_MS = 200f
+    private const val LIMITER_RATIO = 10f
 
     val FREQUENCIES: List<Float> = listOf(
         20f, 25f, 31.5f, 40f, 50f, 63f, 80f, 100f, 125f, 160f,
@@ -31,14 +36,24 @@ object AudioProcessingManager {
     private var processor: DynamicsProcessing? = null
     private var processorSessionId: Int? = null
     private var dspEnabled = false
-    private var activeSessionId = 0
+    @Volatile private var activeSessionId = 0
+    @Volatile private var sessionListenerRef: ((Int) -> Unit)? = null
     private var activePackage = ""
     private var contextRef: Context? = null
+    private var limiterEnabled = false
+    private var limiterThreshold = -3f
 
     var dspStatus by mutableStateOf(DspStatus())
         private set
 
+    val currentSession: Int
+        get() = activeSessionId
+
     fun getFrequencyBands(bands: Int): List<Float> = FREQUENCIES
+
+    fun setSessionChangeListener(listener: ((Int) -> Unit)?) {
+        sessionListenerRef = listener
+    }
 
     @Synchronized
     fun attachContext(context: Context) {
@@ -55,8 +70,7 @@ object AudioProcessingManager {
                 releaseProcessorLocked()
                 createEffectLocked()
             } else {
-                applyAllGainsLocked()
-                setProcessorEnabledLocked()
+                if (applyAllGainsLocked()) setProcessorEnabledLocked()
             }
         }
     }
@@ -84,6 +98,31 @@ object AudioProcessingManager {
     }
 
     @Synchronized
+    fun setLimiter(enabled: Boolean, threshold: Float) {
+        limiterEnabled = enabled
+        limiterThreshold = threshold.coerceIn(LIMITER_MIN_THRESHOLD, LIMITER_MAX_THRESHOLD)
+        if (!dspEnabled) return
+        if (processor == null || processorSessionId != activeSessionId) {
+            releaseProcessorLocked()
+            createEffectLocked()
+            return
+        }
+        val p = processor ?: return
+        if (applyLimiterLocked()) {
+            if (!p.hasControl()) {
+                releaseProcessorLocked()
+                updateStatusLocked(
+                    active = false,
+                    failed = true,
+                    message = "No control over DynamicsProcessing effect (session $activeSessionId)"
+                )
+            } else {
+                updateStatusLocked(active = true, failed = false, message = "Active")
+            }
+        }
+    }
+
+    @Synchronized
     fun setEnabled(enabled: Boolean) {
         dspEnabled = enabled
         if (enabled) {
@@ -91,8 +130,7 @@ object AudioProcessingManager {
                 releaseProcessorLocked()
                 createEffectLocked()
             } else {
-                applyAllGainsLocked()
-                setProcessorEnabledLocked()
+                if (applyAllGainsLocked() && applyLimiterLocked()) setProcessorEnabledLocked()
             }
             startServiceLocked()
         } else {
@@ -113,6 +151,7 @@ object AudioProcessingManager {
         } else {
             updateStatusLocked(active = false, failed = false, message = "Inactive")
         }
+        sessionListenerRef?.invoke(activeSessionId)
     }
 
     @Synchronized
@@ -126,6 +165,7 @@ object AudioProcessingManager {
         } else {
             updateStatusLocked(active = false, failed = false, message = "Inactive")
         }
+        sessionListenerRef?.invoke(activeSessionId)
     }
 
     @Synchronized
@@ -166,12 +206,19 @@ object AudioProcessingManager {
                 0,
                 false,
                 0,
-                false
+                true
             ).build()
             val dp = DynamicsProcessing(EFFECT_PRIORITY, session, config)
             processor = dp
             processorSessionId = session
-            applyAllGainsLocked()
+            if (!applyAllGainsLocked()) {
+                releaseProcessorLocked()
+                return
+            }
+            if (!applyLimiterLocked()) {
+                releaseProcessorLocked()
+                return
+            }
             dp.setEnabled(true)
             if (!dp.hasControl()) {
                 releaseProcessorLocked()
@@ -190,17 +237,40 @@ object AudioProcessingManager {
         }
     }
 
-    private fun applyAllGainsLocked() {
-        val p = processor ?: return
-        try {
+    private fun applyAllGainsLocked(): Boolean {
+        val p = processor ?: return false
+        return try {
             for (i in 0 until BAND_COUNT) {
                 p.setPreEqBandAllChannelsTo(
                     i,
                     DynamicsProcessing.EqBand(true, FREQUENCIES[i], gains[i])
                 )
             }
+            true
         } catch (t: Throwable) {
-            markFailedLocked(t)
+            markFailedLocked(t, "EQ")
+            false
+        }
+    }
+
+    private fun applyLimiterLocked(): Boolean {
+        val p = processor ?: return false
+        return try {
+            val limiter = DynamicsProcessing.Limiter(
+                true,
+                limiterEnabled,
+                0,
+                LIMITER_ATTACK_MS,
+                LIMITER_RELEASE_MS,
+                LIMITER_RATIO,
+                limiterThreshold,
+                0f
+            )
+            p.setLimiterAllChannelsTo(limiter)
+            true
+        } catch (t: Throwable) {
+            markFailedLocked(t, "Limiter")
+            false
         }
     }
 
@@ -219,12 +289,13 @@ object AudioProcessingManager {
                 updateStatusLocked(active = true, failed = false, message = "Active")
             }
         } catch (t: Throwable) {
-            markFailedLocked(t)
+            markFailedLocked(t, "Enable")
         }
     }
 
-    private fun markFailedLocked(t: Throwable) {
-        val detail = t.message?.take(120) ?: t.javaClass.simpleName
+    private fun markFailedLocked(t: Throwable, context: String = "") {
+        val rawDetail = t.message?.take(120) ?: t.javaClass.simpleName
+        val detail = if (context.isBlank()) rawDetail else "$context: $rawDetail"
         updateStatusLocked(active = false, failed = true, message = detail)
     }
 

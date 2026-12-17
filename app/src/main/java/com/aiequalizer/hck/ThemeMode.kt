@@ -1,4 +1,4 @@
-package com.arshilgenius.aiequilizer
+package com.aiequalizer.hck
 
 enum class ThemeMode(
     val value: Int,

@@ -1,4 +1,4 @@
-package com.arshilgenius.aiequilizer
+package com.aiequalizer.hck
 
 import android.content.Context
 import android.content.Intent
@@ -181,7 +181,7 @@ private fun RecapScreen() {
                     .entries.sortedByDescending { it.value }
                     .take(5)
                     .joinToString("\n") { "${it.key.first} — ${it.key.second} (${it.value}x)" }
-                val shareText = "My Recap\nTime Listened: ${formatDuration(total)}\nTop Songs:\n${top.ifBlank { "No songs recorded yet" }}\n\nCheck out my music recap! Get AI Equalizer: https://play.google.com/store/apps/details?id=com.arshilgenius.aiequilizer"
+                val shareText = "My Recap\nTime Listened: ${formatDuration(total)}\nTop Songs:\n${top.ifBlank { "No songs recorded yet" }}\n\nCheck out my music recap! Get AI Equalizer: https://play.google.com/store/apps/details?id=com.aiequalizer.hck"
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_SUBJECT, "My Recap")
