@@ -17,6 +17,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -258,7 +259,7 @@ private fun EqualizerTab(viewModel: MainViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Equalizer", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = { showBandHelp = true }) { Text("?") }
-            Switch(checked = viewModel.eqEnabled, onCheckedChange = { viewModel.setEqEnabled(it) })
+            Switch(checked = viewModel.eqEnabled, onCheckedChange = { viewModel.updateEqEnabled(it) })
         }
 
         if (!viewModel.hideBandSelector) {
@@ -279,7 +280,7 @@ private fun EqualizerTab(viewModel: MainViewModel) {
                                     if (customized && count != viewModel.bandCount) {
                                         pendingBandCount = count
                                     } else if (count != viewModel.bandCount) {
-                                        viewModel.setBandCount(count)
+                                        viewModel.updateBandCount(count)
                                     }
                                 }
                             )
@@ -316,7 +317,7 @@ private fun EqualizerTab(viewModel: MainViewModel) {
                 }
                 Switch(
                     checked = viewModel.singleBandAdjustment,
-                    onCheckedChange = { viewModel.setSingleBandAdjustment(it) }
+                    onCheckedChange = { viewModel.updateSingleBandAdjustment(it) }
                 )
             }
         }
@@ -366,7 +367,7 @@ private fun EqualizerTab(viewModel: MainViewModel) {
                     TextButton(
                         onClick = { fineTuneIndex = i },
                         modifier = Modifier.height(22.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                        contentPadding = PaddingValues(0.dp)
                     ) {
                         Text("±", fontSize = 10.sp)
                     }
@@ -446,7 +447,7 @@ private fun EqualizerTab(viewModel: MainViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.setBandCount(count)
+                    viewModel.updateBandCount(count)
                     pendingBandCount = null
                 }) { Text("Continue") }
             },

@@ -181,7 +181,7 @@ object AudioProcessingManager {
         applyAllEffectParams()
     }
 
-    fun setMasterEnabled(enabled: Boolean) {
+    fun updateMasterEnabled(enabled: Boolean) {
         masterEnabled = enabled
         if (enabled) applyAllEffectParams() else releaseEffects()
     }
@@ -281,7 +281,7 @@ object AudioProcessingManager {
         }
     }
 
-    fun setEqBands(bands: Int) {
+    fun updateEqBands(bands: Int) {
         if (eqBands == bands) return
         eqBands = bands
         releaseEffects()
@@ -293,7 +293,7 @@ object AudioProcessingManager {
         applyAllEffectParams()
     }
 
-    fun setParametricBands(bands: List<ParametricBand>) {
+    fun updateParametricBands(bands: List<ParametricBand>) {
         parametricBands = bands
         applyAllEffectParams()
     }

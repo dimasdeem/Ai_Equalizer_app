@@ -399,11 +399,11 @@ class PreferenceManager private constructor(context: Context) {
         private const val KEY_SAVED_PROFILES = "saved_profiles"
         private const val KEY_RECAP_EVENTS = "recap_events"
 
-        @Volatile private var instance: PreferenceManager? = null
+        @Volatile private var instanceRef: PreferenceManager? = null
 
         fun getInstance(context: Context): PreferenceManager =
-            instance ?: synchronized(this) {
-                instance ?: PreferenceManager(context).also { instance = it }
+            instanceRef ?: synchronized(this) {
+                instanceRef ?: PreferenceManager(context).also { instanceRef = it }
             }
     }
 }

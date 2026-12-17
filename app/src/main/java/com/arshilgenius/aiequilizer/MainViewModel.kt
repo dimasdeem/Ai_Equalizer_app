@@ -16,9 +16,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     var eqEnabled by mutableStateOf(false)
+        private set
     var bandCount by mutableStateOf(12)
+        private set
     var gainRangeDb by mutableStateOf(15f)
     var singleBandAdjustment by mutableStateOf(false)
+        private set
     val eqValues = mutableStateListOf<Float>()
     val parametricBands = mutableStateListOf<ParametricBand>()
 
@@ -278,13 +281,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         masterEnabled = enabled
         if (enabled) {
             AudioProcessingManager.applyProfile(buildProfile())
-            AudioProcessingManager.setMasterEnabled(true)
+            AudioProcessingManager.updateMasterEnabled(true)
         } else {
-            AudioProcessingManager.setMasterEnabled(false)
+            AudioProcessingManager.updateMasterEnabled(false)
         }
     }
 
-    fun setEqEnabled(enabled: Boolean) {
+    fun updateEqEnabled(enabled: Boolean) {
         eqEnabled = enabled
         AudioProcessingManager.updateEqConfiguration(bandCount, eqValues.toList(), eqEnabled, gainRangeDb, parametricBands.toList())
         saveToPrefs()
@@ -308,7 +311,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         AudioProcessingManager.updateEqConfiguration(bandCount, eqValues.toList(), eqEnabled, gainRangeDb, parametricBands.toList())
     }
 
-    fun setBandCount(count: Int) {
+    fun updateBandCount(count: Int) {
         if (count == bandCount || count !in AudioProcessingManager.SUPPORTED_BAND_COUNTS) return
         val old = eqValues.toList()
         val oldBands = bandCount
@@ -332,7 +335,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         saveToPrefs()
     }
 
-    fun setSingleBandAdjustment(enabled: Boolean) {
+    fun updateSingleBandAdjustment(enabled: Boolean) {
         singleBandAdjustment = enabled
         saveToPrefs()
     }
