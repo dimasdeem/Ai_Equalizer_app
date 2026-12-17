@@ -1,8 +1,8 @@
-name: Build debug APK
+name: Build AI Equalizer Release APK
 
 on:
   push:
-  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -16,18 +16,45 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+          accept-android-sdk-licenses: true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.11.1
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --stacktrace
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest
+
+      - name: Upload test report (if tests fail)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/**
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Prepare unsigned APK
+        run: |
+          echo "::warning::Keystore env sengaja tidak diterapkan, APK release yang dihasilkan belum ditandatangani (unsigned) dan tidak bisa diinstall."
+          for APK in app/build/outputs/apk/release/*-unsigned.apk; do
+            cp "$APK" "AIEqualizer-unsigned.apk"
+            echo "Unsigned: AIEqualizer-unsigned.apk"
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ai-equalizer-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: AI-Equalizer-release-apk
+          path: |
+            AIEqualizer-unsigned.apk

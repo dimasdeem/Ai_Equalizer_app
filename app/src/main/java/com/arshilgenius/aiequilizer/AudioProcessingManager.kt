@@ -532,7 +532,7 @@ object AudioProcessingManager {
                 return
             }
             val strength = (virtualizerStrength * 10f).toInt().coerceIn(0, 1000).toShort()
-            v.strength = strength
+            v.setStrength(strength)
             val forced = when (virtualizerMode) {
                 1 -> 2
                 2 -> 3
@@ -610,24 +610,32 @@ object AudioProcessingManager {
     }
 
     fun handlePlaybackConfigs(configs: List<AudioPlaybackConfiguration>) {
-        val active = configs.firstOrNull { it.isActive }
+        val active = configs.firstOrNull { playbackBoolean(it, "isActive") ?: true }
         if (active == null) {
             activeSessionId = 0
             activePackage = ""
             releaseEffects()
             return
         }
-        activeSessionId = active.audioSessionId
-        activePackage = extractPackageName(active) ?: ""
-        if (masterEnabled) applyAllEffectParams()
+        val sessionId = playbackInt(active, "getAudioSessionId")
+            ?: playbackInt(active, "getSessionId")
+        if (sessionId != null && sessionId != 0) activeSessionId = sessionId
+        activePackage = extractPackageName(active) ?: activePackage
+        if (masterEnabled && activeSessionId != 0) applyAllEffectParams()
     }
+
+    private fun playbackInt(config: AudioPlaybackConfiguration, method: String): Int? =
+        runCatching { config.javaClass.getMethod(method).invoke(config) as? Int }.getOrNull()
+
+    private fun playbackBoolean(config: AudioPlaybackConfiguration, method: String): Boolean? =
+        runCatching { config.javaClass.getMethod(method).invoke(config) as? Boolean }.getOrNull()
 
     private fun extractPackageName(config: AudioPlaybackConfiguration): String? {
         val ctx = contextRef ?: return null
+        val uid = playbackInt(config, "getClientUid") ?: return null
+        if (uid < 0) return null
         return runCatching {
-            val uid = config.clientUid
-            val pm = ctx.packageManager
-            pm.getPackagesForUid(uid)?.firstOrNull()
+            ctx.packageManager.getPackagesForUid(uid)?.firstOrNull()
         }.getOrNull()
     }
 
