@@ -15,7 +15,19 @@ data class StoredEqProfile(
     var name: String = "",
     var values: MutableList<Float> = mutableListOf(),
     var limiterEnabled: Boolean = false,
-    var limiterThreshold: Float = -3f
+    var limiterThreshold: Float = AudioProcessingManager.LIMITER_DEFAULT_THRESHOLD,
+    var limiterAttackTime: Float = AudioProcessingManager.LIMITER_DEFAULT_ATTACK,
+    var limiterReleaseTime: Float = AudioProcessingManager.LIMITER_DEFAULT_RELEASE,
+    var limiterRatio: Float = AudioProcessingManager.LIMITER_DEFAULT_RATIO,
+    var limiterPostGain: Float = AudioProcessingManager.LIMITER_DEFAULT_POST_GAIN,
+    var limiterAutoGain: Boolean = true
+)
+
+data class SectionVisibility(
+    var showProfiles: Boolean = true,
+    var showGraph: Boolean = true,
+    var showSpectrum: Boolean = true,
+    var showLimiter: Boolean = true
 )
 
 class PreferenceManager private constructor(context: Context) {
@@ -331,8 +343,45 @@ class PreferenceManager private constructor(context: Context) {
                         } ?: false
                         val threshold = obj.get("limiterThreshold")?.takeIf { it.isJsonPrimitive }?.let { el ->
                             runCatching { el.asFloat }.getOrNull()
-                        }?.takeIf { it.isFinite() }?.coerceIn(-30f, 0f) ?: -3f
-                        result.add(StoredEqProfile(name, values, limiterOn, threshold))
+                        }?.takeIf { it.isFinite() }
+                            ?.coerceIn(AudioProcessingManager.LIMITER_MIN_THRESHOLD, AudioProcessingManager.LIMITER_MAX_THRESHOLD)
+                            ?: AudioProcessingManager.LIMITER_DEFAULT_THRESHOLD
+                        val attack = obj.get("limiterAttackTime")?.takeIf { it.isJsonPrimitive }?.let { el ->
+                            runCatching { el.asFloat }.getOrNull()
+                        }?.takeIf { it.isFinite() }
+                            ?.coerceIn(AudioProcessingManager.LIMITER_MIN_ATTACK, AudioProcessingManager.LIMITER_MAX_ATTACK)
+                            ?: AudioProcessingManager.LIMITER_DEFAULT_ATTACK
+                        val release = obj.get("limiterReleaseTime")?.takeIf { it.isJsonPrimitive }?.let { el ->
+                            runCatching { el.asFloat }.getOrNull()
+                        }?.takeIf { it.isFinite() }
+                            ?.coerceIn(AudioProcessingManager.LIMITER_MIN_RELEASE, AudioProcessingManager.LIMITER_MAX_RELEASE)
+                            ?: AudioProcessingManager.LIMITER_DEFAULT_RELEASE
+                        val ratio = obj.get("limiterRatio")?.takeIf { it.isJsonPrimitive }?.let { el ->
+                            runCatching { el.asFloat }.getOrNull()
+                        }?.takeIf { it.isFinite() }
+                            ?.coerceIn(AudioProcessingManager.LIMITER_MIN_RATIO, AudioProcessingManager.LIMITER_MAX_RATIO)
+                            ?: AudioProcessingManager.LIMITER_DEFAULT_RATIO
+                        val postGain = obj.get("limiterPostGain")?.takeIf { it.isJsonPrimitive }?.let { el ->
+                            runCatching { el.asFloat }.getOrNull()
+                        }?.takeIf { it.isFinite() }
+                            ?.coerceIn(AudioProcessingManager.LIMITER_MIN_POST_GAIN, AudioProcessingManager.LIMITER_MAX_POST_GAIN)
+                            ?: AudioProcessingManager.LIMITER_DEFAULT_POST_GAIN
+                        val autoGain = obj.get("limiterAutoGain")?.takeIf { it.isJsonPrimitive }?.let { el ->
+                            runCatching { el.asBoolean }.getOrNull()
+                        } ?: true
+                        result.add(
+                            StoredEqProfile(
+                                name = name,
+                                values = values,
+                                limiterEnabled = limiterOn,
+                                limiterThreshold = threshold,
+                                limiterAttackTime = attack,
+                                limiterReleaseTime = release,
+                                limiterRatio = ratio,
+                                limiterPostGain = postGain,
+                                limiterAutoGain = autoGain
+                            )
+                        )
                     }
                 }
             }
@@ -349,10 +398,46 @@ class PreferenceManager private constructor(context: Context) {
                 name = profile.name.trim(),
                 values = values,
                 limiterEnabled = profile.limiterEnabled,
-                limiterThreshold = profile.limiterThreshold.coerceIn(-30f, 0f)
+                limiterThreshold = profile.limiterThreshold.coerceIn(
+                    AudioProcessingManager.LIMITER_MIN_THRESHOLD,
+                    AudioProcessingManager.LIMITER_MAX_THRESHOLD
+                ),
+                limiterAttackTime = profile.limiterAttackTime.coerceIn(
+                    AudioProcessingManager.LIMITER_MIN_ATTACK,
+                    AudioProcessingManager.LIMITER_MAX_ATTACK
+                ),
+                limiterReleaseTime = profile.limiterReleaseTime.coerceIn(
+                    AudioProcessingManager.LIMITER_MIN_RELEASE,
+                    AudioProcessingManager.LIMITER_MAX_RELEASE
+                ),
+                limiterRatio = profile.limiterRatio.coerceIn(
+                    AudioProcessingManager.LIMITER_MIN_RATIO,
+                    AudioProcessingManager.LIMITER_MAX_RATIO
+                ),
+                limiterPostGain = profile.limiterPostGain.coerceIn(
+                    AudioProcessingManager.LIMITER_MIN_POST_GAIN,
+                    AudioProcessingManager.LIMITER_MAX_POST_GAIN
+                ),
+                limiterAutoGain = profile.limiterAutoGain
             )
         }
         prefs.edit { putString(KEY_EQ_PROFILES, gson.toJson(clean)) }
+    }
+
+    fun getSectionVisibility(): SectionVisibility = SectionVisibility(
+        showProfiles = prefs.getBoolean(KEY_SHOW_PROFILES_SECTION, true),
+        showGraph = prefs.getBoolean(KEY_SHOW_GRAPH_SECTION, true),
+        showSpectrum = prefs.getBoolean(KEY_SHOW_SPECTRUM_SECTION, true),
+        showLimiter = prefs.getBoolean(KEY_SHOW_LIMITER_SECTION, true)
+    )
+
+    fun saveSectionVisibility(visibility: SectionVisibility) {
+        prefs.edit {
+            putBoolean(KEY_SHOW_PROFILES_SECTION, visibility.showProfiles)
+            putBoolean(KEY_SHOW_GRAPH_SECTION, visibility.showGraph)
+            putBoolean(KEY_SHOW_SPECTRUM_SECTION, visibility.showSpectrum)
+            putBoolean(KEY_SHOW_LIMITER_SECTION, visibility.showLimiter)
+        }
     }
 
     fun getRecapEvents(): MutableList<RecapEvent> {
@@ -454,6 +539,10 @@ class PreferenceManager private constructor(context: Context) {
         private const val KEY_CUSTOM_PRESET = "custom_preset"
         private const val KEY_SAVED_PROFILES = "saved_profiles"
         private const val KEY_EQ_PROFILES = "eq_profiles_31"
+        private const val KEY_SHOW_PROFILES_SECTION = "show_profiles_section"
+        private const val KEY_SHOW_GRAPH_SECTION = "show_graph_section"
+        private const val KEY_SHOW_SPECTRUM_SECTION = "show_spectrum_section"
+        private const val KEY_SHOW_LIMITER_SECTION = "show_limiter_section"
         private const val KEY_RECAP_EVENTS = "recap_events"
 
         @Volatile private var instanceRef: PreferenceManager? = null

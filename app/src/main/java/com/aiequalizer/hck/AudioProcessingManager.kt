@@ -20,11 +20,21 @@ object AudioProcessingManager {
     const val MIN_GAIN = -48f
     const val MAX_GAIN = 48f
     private const val EFFECT_PRIORITY = 1000
-    private const val LIMITER_MIN_THRESHOLD = -30f
-    private const val LIMITER_MAX_THRESHOLD = 0f
-    private const val LIMITER_ATTACK_MS = 10f
-    private const val LIMITER_RELEASE_MS = 200f
-    private const val LIMITER_RATIO = 10f
+    const val LIMITER_MIN_THRESHOLD = -30f
+    const val LIMITER_MAX_THRESHOLD = 0f
+    const val LIMITER_MIN_ATTACK = 0.1f
+    const val LIMITER_MAX_ATTACK = 100f
+    const val LIMITER_MIN_RELEASE = 10f
+    const val LIMITER_MAX_RELEASE = 1000f
+    const val LIMITER_MIN_RATIO = 1f
+    const val LIMITER_MAX_RATIO = 20f
+    const val LIMITER_MIN_POST_GAIN = -12f
+    const val LIMITER_MAX_POST_GAIN = 12f
+    const val LIMITER_DEFAULT_THRESHOLD = -3f
+    const val LIMITER_DEFAULT_ATTACK = 10f
+    const val LIMITER_DEFAULT_RELEASE = 200f
+    const val LIMITER_DEFAULT_RATIO = 10f
+    const val LIMITER_DEFAULT_POST_GAIN = 0f
 
     val FREQUENCIES: List<Float> = listOf(
         20f, 25f, 31.5f, 40f, 50f, 63f, 80f, 100f, 125f, 160f,
@@ -41,7 +51,11 @@ object AudioProcessingManager {
     private var activePackage = ""
     private var contextRef: Context? = null
     private var limiterEnabled = false
-    private var limiterThreshold = -3f
+    private var limiterThreshold = LIMITER_DEFAULT_THRESHOLD
+    private var limiterAttackTime = LIMITER_DEFAULT_ATTACK
+    private var limiterReleaseTime = LIMITER_DEFAULT_RELEASE
+    private var limiterRatio = LIMITER_DEFAULT_RATIO
+    private var limiterPostGain = LIMITER_DEFAULT_POST_GAIN
 
     var dspStatus by mutableStateOf(DspStatus())
         private set
@@ -98,9 +112,20 @@ object AudioProcessingManager {
     }
 
     @Synchronized
-    fun setLimiter(enabled: Boolean, threshold: Float) {
+    fun setLimiter(
+        enabled: Boolean,
+        threshold: Float,
+        attackTime: Float,
+        releaseTime: Float,
+        ratio: Float,
+        postGain: Float
+    ) {
         limiterEnabled = enabled
         limiterThreshold = threshold.coerceIn(LIMITER_MIN_THRESHOLD, LIMITER_MAX_THRESHOLD)
+        limiterAttackTime = attackTime.coerceIn(LIMITER_MIN_ATTACK, LIMITER_MAX_ATTACK)
+        limiterReleaseTime = releaseTime.coerceIn(LIMITER_MIN_RELEASE, LIMITER_MAX_RELEASE)
+        limiterRatio = ratio.coerceIn(LIMITER_MIN_RATIO, LIMITER_MAX_RATIO)
+        limiterPostGain = postGain.coerceIn(LIMITER_MIN_POST_GAIN, LIMITER_MAX_POST_GAIN)
         if (!dspEnabled) return
         if (processor == null || processorSessionId != activeSessionId) {
             releaseProcessorLocked()
@@ -260,11 +285,11 @@ object AudioProcessingManager {
                 true,
                 limiterEnabled,
                 0,
-                LIMITER_ATTACK_MS,
-                LIMITER_RELEASE_MS,
-                LIMITER_RATIO,
+                limiterAttackTime,
+                limiterReleaseTime,
+                limiterRatio,
                 limiterThreshold,
-                0f
+                limiterPostGain
             )
             p.setLimiterAllChannelsTo(limiter)
             true

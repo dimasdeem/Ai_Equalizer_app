@@ -9,11 +9,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +24,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -52,11 +58,23 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.util.Locale
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
 
@@ -103,6 +121,9 @@ private fun EqualizerScreen(viewModel: MainViewModel) {
     val gains = viewModel.gains.toList()
     val status = AudioProcessingManager.dspStatus
     val spectrum = viewModel.spectrumBands.toList()
+    val peaks = viewModel.spectrumPeaks.toList()
+    val sharedScroll = rememberScrollState()
+    var manualEditBand by remember { mutableStateOf<Int?>(null) }
 
     Column(
         modifier = Modifier
@@ -138,88 +159,216 @@ private fun EqualizerScreen(viewModel: MainViewModel) {
             )
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "31 Band Graphic EQ",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(onClick = { viewModel.resetGains() }) {
-                Text("Reset")
-            }
+        if (viewModel.showProfilesSection) {
+            ProfileSection(viewModel)
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(250.dp),
-            verticalAlignment = Alignment.CenterVertically
+        FeatureToggleRow(viewModel)
+
+        if (viewModel.showGraphSection) {
+            GraphSection(gains = gains, onReset = { viewModel.resetGains() })
+        }
+
+        if (viewModel.showSpectrumSection) {
+            SpectrumSection(
+                viewModel = viewModel,
+                bands = spectrum,
+                peaks = peaks,
+                scrollState = sharedScroll
+            )
+        }
+
+        FaderSection(
+            gains = gains,
+            scrollState = sharedScroll,
+            onGainChange = { index, value -> viewModel.updateBandGain(index, value) },
+            onEditValue = { index -> manualEditBand = index }
+        )
+
+        if (viewModel.showLimiterSection) {
+            LimiterSection(viewModel)
+        }
+    }
+
+    manualEditBand?.let { index ->
+        ManualGainDialog(
+            index = index,
+            currentGain = gains.getOrElse(index) { 0f },
+            onDismiss = { manualEditBand = null },
+            onApply = { value ->
+                viewModel.updateBandGain(index, value)
+                manualEditBand = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun FeatureToggleRow(viewModel: MainViewModel) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        FeatureToggleChip("Profiles", viewModel.showProfilesSection) {
+            viewModel.updateShowProfilesSection(it)
+        }
+        FeatureToggleChip("Graph", viewModel.showGraphSection) {
+            viewModel.updateShowGraphSection(it)
+        }
+        FeatureToggleChip("Spectrum", viewModel.showSpectrumSection) {
+            viewModel.updateShowSpectrumSection(it)
+        }
+        FeatureToggleChip("Limiter", viewModel.showLimiterSection) {
+            viewModel.updateShowLimiterSection(it)
+        }
+    }
+}
+
+@Composable
+private fun FeatureToggleChip(label: String, visible: Boolean, onChange: (Boolean) -> Unit) {
+    if (visible) {
+        Button(
+            onClick = { onChange(false) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            Column(
+            Text("$label On", fontSize = 11.sp, maxLines = 1)
+        }
+    } else {
+        OutlinedButton(
+            onClick = { onChange(true) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text("$label Off", fontSize = 11.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun GraphSection(gains: List<Float>, onReset: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "31 Band EQ Graph",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = onReset) {
+                    Text("Reset")
+                }
+            }
+            Row(
                 modifier = Modifier
-                    .width(54.dp)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.Start
+                    .fillMaxWidth()
+                    .height(190.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("+48 dB", fontSize = 9.sp)
-                Text("0 dB", fontSize = 9.sp)
-                Text("-48 dB", fontSize = 9.sp)
-            }
-            EqualizerGraph(
-                gains = gains,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            )
-        }
-
-        SpectrumSection(viewModel = viewModel, bands = spectrum)
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(400.dp)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            for (i in 0 until AudioProcessingManager.BAND_COUNT) {
-                val gain = gains.getOrElse(i) { 0f }
                 Column(
                     modifier = Modifier
-                        .width(56.dp)
+                        .width(54.dp)
                         .fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.Start
                 ) {
-                    Text(
-                        text = String.format(Locale.US, "%+.1f", gain),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
-                    VerticalFader(
-                        value = gain,
-                        onValueChange = { viewModel.updateBandGain(i, it) },
+                    Text("+48 dB", fontSize = 9.sp)
+                    Text("0 dB", fontSize = 9.sp)
+                    Text("-48 dB", fontSize = 9.sp)
+                }
+                EqualizerGraph(
+                    gains = gains,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FaderSection(
+    gains: List<Float>,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onGainChange: (Int, Float) -> Unit,
+    onEditValue: (Int) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "31 Band Faders",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                "Drag vertically to adjust; tap a dB value for manual numeric input.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(330.dp)
+                    .horizontalScroll(scrollState),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                for (i in 0 until AudioProcessingManager.BAND_COUNT) {
+                    val gain = gains.getOrElse(i) { 0f }
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .width(46.dp)
-                    )
-                    Text(
-                        text = formatFrequency(AudioProcessingManager.FREQUENCIES[i]),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
+                            .width(56.dp)
+                            .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(24.dp)
+                                .clickable { onEditValue(i) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "%+.1f", gain),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        VerticalFader(
+                            value = gain,
+                            onValueChange = { onGainChange(i, it) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .width(46.dp)
+                        )
+                        Text(
+                            text = formatFrequency(AudioProcessingManager.FREQUENCIES[i]),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
-
-        ProfileSection(viewModel)
-
-        LimiterSection(viewModel)
     }
 }
 
@@ -368,85 +517,211 @@ private fun EqualizerGraph(gains: List<Float>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SpectrumSection(viewModel: MainViewModel, bands: List<Float>) {
+private fun SpectrumSection(
+    viewModel: MainViewModel,
+    bands: List<Float>,
+    peaks: List<Float>,
+    scrollState: androidx.compose.foundation.ScrollState
+) {
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onRecordAudioPermissionResult(granted)
     }
+    val contentWidth = (56 * AudioProcessingManager.BAND_COUNT + 4 * (AudioProcessingManager.BAND_COUNT - 1)).dp
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Live Spectrum", style = MaterialTheme.typography.titleMedium)
-                Text(viewModel.spectrumStatus, style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(
-                checked = viewModel.spectrumEnabled,
-                onCheckedChange = { enabled ->
-                    if (enabled) {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            viewModel.updateSpectrumEnabled(true)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Live Spectrum", style = MaterialTheme.typography.titleMedium)
+                    Text(viewModel.spectrumStatus, style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = viewModel.spectrumEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                viewModel.updateSpectrumEnabled(true)
+                            } else {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
                         } else {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            viewModel.updateSpectrumEnabled(false)
                         }
-                    } else {
-                        viewModel.updateSpectrumEnabled(false)
+                    }
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState)
+            ) {
+                Column(modifier = Modifier.width(contentWidth)) {
+                    SpectrumCanvas(
+                        bands = bands,
+                        peaks = peaks,
+                        modifier = Modifier
+                            .width(contentWidth)
+                            .height(140.dp)
+                    )
+                    Row(
+                        modifier = Modifier.width(contentWidth),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        for (i in 0 until AudioProcessingManager.BAND_COUNT) {
+                            Text(
+                                text = formatFrequency(AudioProcessingManager.FREQUENCIES[i]),
+                                fontSize = 9.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.width(56.dp)
+                            )
+                        }
                     }
                 }
-            )
+            }
         }
-        SpectrumBars(
-            bands = bands,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-        )
     }
 }
 
 @Composable
-private fun SpectrumBars(bands: List<Float>, modifier: Modifier = Modifier) {
-    val barColor = Color(0xFF4FD1C5)
-    val baseColor = Color(0xFF2C3945)
+private fun SpectrumCanvas(bands: List<Float>, peaks: List<Float>, modifier: Modifier = Modifier) {
+    val highColor = Color(0xFFFF5252)
+    val midColor = Color(0xFFFFD54F)
+    val lowColor = Color(0xFF26A69A)
+    val gridColor = Color(0x22FFFFFF)
+    val peakColor = Color(0xFFFFF59D)
 
     Canvas(modifier = modifier) {
-        if (bands.isEmpty()) return@Canvas
-        val w = size.width
         val h = size.height
-        val count = bands.size
+        val columnWidth = 56.dp.toPx()
         val gap = 4.dp.toPx()
-        val barWidth = ((w - gap * (count - 1)) / count).coerceAtLeast(1f)
+        val barWidth = 34.dp.toPx()
+        val topPad = 2.dp.toPx()
+        val usableHeight = (h - topPad * 2f).coerceAtLeast(1f)
 
-        drawLine(
-            color = baseColor,
-            start = Offset(0f, h),
-            end = Offset(w, h),
-            strokeWidth = 1.5.dp.toPx()
-        )
-
-        bands.forEachIndexed { index, value ->
-            val x = index * (barWidth + gap)
-            val barHeight = (value.coerceIn(0f, 1f) * (h - 4.dp.toPx()))
-                .coerceAtLeast(1.5.dp.toPx())
-            drawRoundRect(
-                color = barColor,
-                topLeft = Offset(x, h - barHeight),
-                size = Size(barWidth, barHeight),
-                cornerRadius = CornerRadius(minOf(barWidth / 2f, 3.dp.toPx()))
+        listOf(0.25f, 0.5f, 0.75f, 1f).forEach { fraction ->
+            val y = h * fraction
+            drawLine(
+                color = gridColor,
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = 1.dp.toPx()
             )
+        }
+
+        for (i in 0 until AudioProcessingManager.BAND_COUNT) {
+            val value = bands.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+            val peak = peaks.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+            val centerX = i * (columnWidth + gap) + columnWidth / 2f
+            val left = centerX - barWidth / 2f
+            val barHeight = value * usableHeight
+            if (barHeight > 1f) {
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(highColor, midColor, lowColor),
+                        startY = 0f,
+                        endY = h
+                    ),
+                    topLeft = Offset(left, h - topPad - barHeight),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(barWidth / 2f)
+                )
+            }
+            if (peak > 0.01f) {
+                val peakY = h - topPad - peak * usableHeight
+                drawLine(
+                    color = peakColor,
+                    start = Offset(left, peakY),
+                    end = Offset(left + barWidth, peakY),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun ProfileSection(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val snapshot = viewModel.profiles.map {
+                StoredEqProfile(
+                    name = it.name,
+                    values = it.values.toMutableList(),
+                    limiterEnabled = it.limiterEnabled,
+                    limiterThreshold = it.limiterThreshold,
+                    limiterAttackTime = it.limiterAttackTime,
+                    limiterReleaseTime = it.limiterReleaseTime,
+                    limiterRatio = it.limiterRatio,
+                    limiterPostGain = it.limiterPostGain,
+                    limiterAutoGain = it.limiterAutoGain
+                )
+            }
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val payload = buildProfilesExportJson(snapshot)
+                        context.contentResolver.openOutputStream(uri)?.use { output ->
+                            output.write(payload.toByteArray(Charsets.UTF_8))
+                        } ?: error("Unable to open output file")
+                    }
+                }
+                if (result.isSuccess) {
+                    viewModel.reportProfileMessage("Exported ${snapshot.size} profiles")
+                } else {
+                    viewModel.reportProfileMessage(
+                        "Export failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                    )
+                }
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: error("Unable to open input file")
+                        parseProfilesImportJson(raw)
+                    }
+                }
+                if (result.isSuccess) {
+                    viewModel.importProfiles(result.getOrThrow())
+                } else {
+                    viewModel.reportProfileMessage(
+                        "Import failed: ${result.exceptionOrNull()?.message ?: "invalid file"}"
+                    )
+                }
+            }
+        }
+    }
     val active = viewModel.activeProfileName
     val activeLabel = when {
         active == null -> "Active profile: None"
@@ -454,65 +729,108 @@ private fun ProfileSection(viewModel: MainViewModel) {
         else -> "Active profile: $active"
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Profiles", style = MaterialTheme.typography.titleMedium)
-        Text(activeLabel, style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(
-            value = nameInput,
-            onValueChange = { nameInput = it },
-            label = { Text("Profile name") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { viewModel.saveProfile(nameInput) },
-                modifier = Modifier.weight(1f)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Save Profile")
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Profiles", style = MaterialTheme.typography.titleMedium)
+                    Text(activeLabel, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    if (expanded) "Close" else "Open",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp
+                )
             }
-            OutlinedButton(
-                onClick = { viewModel.updateActiveProfile() },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Update Active")
-            }
-        }
-        if (viewModel.profileMessage.isNotBlank()) {
-            Text(
-                viewModel.profileMessage,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        viewModel.profiles.forEach { profile ->
-            val isFlat = profile.name.equals("Flat", true)
-            val isActive = active?.equals(profile.name, true) == true
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Text(
-                        text = if (isActive) "● ${profile.name}" else profile.name,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            if (expanded) {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Profile name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { viewModel.saveProfile(nameInput) },
+                        modifier = Modifier.weight(1f)
                     ) {
-                        TextButton(onClick = { viewModel.loadProfile(profile) }) {
-                            Text("Load")
-                        }
-                        if (isFlat) {
-                            Text("Built-in", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            TextButton(onClick = { viewModel.updateProfileWithCurrent(profile) }) {
-                                Text("Update")
-                            }
-                            TextButton(onClick = { viewModel.deleteProfile(profile) }) {
-                                Text("Delete")
+                        Text("Save Profile")
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.updateActiveProfile() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Update Active")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { exportLauncher.launch("ai-equalizer-profiles.json") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Export JSON")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            importLauncher.launch(
+                                arrayOf("application/json", "text/plain", "text/*")
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Import JSON")
+                    }
+                }
+                if (viewModel.profileMessage.isNotBlank()) {
+                    Text(
+                        viewModel.profileMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                viewModel.profiles.forEach { profile ->
+                    val isFlat = profile.name.equals("Flat", true)
+                    val isActive = active?.equals(profile.name, true) == true
+                    Surface(
+                        color = Color(0xFF202A34),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = if (isActive) "● ${profile.name}" else profile.name,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                TextButton(onClick = { viewModel.loadProfile(profile) }) {
+                                    Text("Load")
+                                }
+                                if (isFlat) {
+                                    Text("Built-in", style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    TextButton(onClick = { viewModel.updateProfileWithCurrent(profile) }) {
+                                        Text("Update")
+                                    }
+                                    TextButton(onClick = { viewModel.deleteProfile(profile) }) {
+                                        Text("Delete")
+                                    }
+                                }
                             }
                         }
                     }
@@ -524,28 +842,448 @@ private fun ProfileSection(viewModel: MainViewModel) {
 
 @Composable
 private fun LimiterSection(viewModel: MainViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Limiter", style = MaterialTheme.typography.titleMedium)
-                Text("DynamicsProcessing limiter stage", style = MaterialTheme.typography.bodySmall)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Limiter", style = MaterialTheme.typography.titleMedium)
+                    Text("DynamicsProcessing limiter stage", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = viewModel.limiterEnabled,
+                    onCheckedChange = { viewModel.updateLimiterEnabled(it) }
+                )
             }
-            Switch(
-                checked = viewModel.limiterEnabled,
-                onCheckedChange = { viewModel.updateLimiterEnabled(it) }
+            LimiterSlider(
+                label = "Threshold: ${String.format(Locale.US, "%.1f", viewModel.limiterThreshold)} dB",
+                value = viewModel.limiterThreshold,
+                range = AudioProcessingManager.LIMITER_MIN_THRESHOLD..AudioProcessingManager.LIMITER_MAX_THRESHOLD,
+                onChange = { viewModel.updateLimiterThreshold(it) }
+            )
+            LimiterSlider(
+                label = "Attack: ${String.format(Locale.US, "%.1f", viewModel.limiterAttackTime)} ms",
+                value = viewModel.limiterAttackTime,
+                range = AudioProcessingManager.LIMITER_MIN_ATTACK..AudioProcessingManager.LIMITER_MAX_ATTACK,
+                onChange = { viewModel.updateLimiterAttackTime(it) }
+            )
+            LimiterSlider(
+                label = "Release: ${String.format(Locale.US, "%.0f", viewModel.limiterReleaseTime)} ms",
+                value = viewModel.limiterReleaseTime,
+                range = AudioProcessingManager.LIMITER_MIN_RELEASE..AudioProcessingManager.LIMITER_MAX_RELEASE,
+                onChange = { viewModel.updateLimiterReleaseTime(it) }
+            )
+            LimiterSlider(
+                label = "Ratio: ${String.format(Locale.US, "%.1f", viewModel.limiterRatio)} : 1",
+                value = viewModel.limiterRatio,
+                range = AudioProcessingManager.LIMITER_MIN_RATIO..AudioProcessingManager.LIMITER_MAX_RATIO,
+                onChange = { viewModel.updateLimiterRatio(it) }
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-gain", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Computes post-gain from threshold and ratio",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Switch(
+                    checked = viewModel.limiterAutoGain,
+                    onCheckedChange = { viewModel.updateLimiterAutoGain(it) }
+                )
+            }
+            val effectivePostGain = if (viewModel.limiterAutoGain) {
+                viewModel.effectiveLimiterPostGain()
+            } else {
+                viewModel.limiterPostGain
+            }
+            LimiterSlider(
+                label = "Post Gain: ${String.format(Locale.US, "%+.1f", effectivePostGain)} dB" +
+                    if (viewModel.limiterAutoGain) " (auto)" else "",
+                value = effectivePostGain,
+                range = AudioProcessingManager.LIMITER_MIN_POST_GAIN..AudioProcessingManager.LIMITER_MAX_POST_GAIN,
+                enabled = !viewModel.limiterAutoGain,
+                onChange = { viewModel.updateLimiterPostGain(it) }
             )
         }
-        Text(
-            "Threshold: ${String.format(Locale.US, "%.1f", viewModel.limiterThreshold)} dB",
-            style = MaterialTheme.typography.bodySmall
-        )
+    }
+}
+
+@Composable
+private fun LimiterSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    enabled: Boolean = true,
+    onChange: (Float) -> Unit
+) {
+    Column {
+        Text(label, style = MaterialTheme.typography.bodySmall)
         Slider(
-            value = viewModel.limiterThreshold,
-            onValueChange = { viewModel.updateLimiterThreshold(it) },
-            valueRange = -30f..0f
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            enabled = enabled
         )
     }
 }
+
+@Composable
+private fun ManualGainDialog(
+    index: Int,
+    currentGain: Float,
+    onDismiss: () -> Unit,
+    onApply: (Float) -> Unit
+) {
+    val frequency = AudioProcessingManager.FREQUENCIES.getOrElse(index) { 1000f }
+    var input by remember(index) { mutableStateOf(formatGainInput(currentGain)) }
+    var error by remember(index) { mutableStateOf<String?>(null) }
+
+    fun validateInput(): Float? {
+        val parsed = parseGainInput(input)
+        if (parsed == null) {
+            error = "Enter a valid number (e.g. +12.5 or -3,5)"
+            return null
+        }
+        if (parsed < AudioProcessingManager.MIN_GAIN || parsed > AudioProcessingManager.MAX_GAIN) {
+            error = "Value must be between -48 and +48 dB"
+            return null
+        }
+        error = null
+        return parsed
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Manual Gain") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Band ${index + 1} • ${formatExactFrequency(frequency)}",
+                    fontWeight = FontWeight.Medium
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        error = null
+                    },
+                    label = { Text("Gain (dB)") },
+                    singleLine = true,
+                    isError = error != null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (error != null) {
+                    Text(
+                        error.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "-1" to -1f,
+                        "-0.1" to -0.1f,
+                        "+0.1" to 0.1f,
+                        "+1" to 1f
+                    ).forEach { (label, step) ->
+                        OutlinedButton(
+                            onClick = {
+                                val base = parseGainInput(input) ?: currentGain
+                                val next = (base + step).coerceIn(
+                                    AudioProcessingManager.MIN_GAIN,
+                                    AudioProcessingManager.MAX_GAIN
+                                )
+                                input = formatGainInput(next)
+                                error = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)
+                        ) {
+                            Text(label, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+                Text(
+                    "Accepted: signed decimal with dot or comma, range -48 to +48 dB",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val value = validateInput()
+                if (value != null) onApply(value)
+            }) {
+                Text("Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+
+private fun buildProfilesExportJson(profiles: List<StoredEqProfile>): String {
+    val root = JsonObject()
+    root.addProperty("app", "AI Equalizer")
+    root.addProperty("formatVersion", 1)
+    root.addProperty("exportedAt", Instant.now().toString())
+    val profileArray = JsonArray()
+    profiles.forEach { profile ->
+        val obj = JsonObject()
+        obj.addProperty("name", profile.name)
+        val gains = JsonArray()
+        for (i in 0 until AudioProcessingManager.BAND_COUNT) {
+            val gain = profile.values.getOrElse(i) { 0f }
+                .coerceIn(AudioProcessingManager.MIN_GAIN, AudioProcessingManager.MAX_GAIN)
+            gains.add(JsonPrimitive(gain))
+        }
+        obj.add("gains", gains)
+        obj.addProperty("limiterEnabled", profile.limiterEnabled)
+        obj.addProperty(
+            "limiterThreshold",
+            profile.limiterThreshold.coerceIn(
+                AudioProcessingManager.LIMITER_MIN_THRESHOLD,
+                AudioProcessingManager.LIMITER_MAX_THRESHOLD
+            )
+        )
+        obj.addProperty(
+            "limiterAttackTime",
+            profile.limiterAttackTime.coerceIn(
+                AudioProcessingManager.LIMITER_MIN_ATTACK,
+                AudioProcessingManager.LIMITER_MAX_ATTACK
+            )
+        )
+        obj.addProperty(
+            "limiterReleaseTime",
+            profile.limiterReleaseTime.coerceIn(
+                AudioProcessingManager.LIMITER_MIN_RELEASE,
+                AudioProcessingManager.LIMITER_MAX_RELEASE
+            )
+        )
+        obj.addProperty(
+            "limiterRatio",
+            profile.limiterRatio.coerceIn(
+                AudioProcessingManager.LIMITER_MIN_RATIO,
+                AudioProcessingManager.LIMITER_MAX_RATIO
+            )
+        )
+        obj.addProperty(
+            "limiterPostGain",
+            profile.limiterPostGain.coerceIn(
+                AudioProcessingManager.LIMITER_MIN_POST_GAIN,
+                AudioProcessingManager.LIMITER_MAX_POST_GAIN
+            )
+        )
+        obj.addProperty("limiterAutoGain", profile.limiterAutoGain)
+        profileArray.add(obj)
+    }
+    root.add("profiles", profileArray)
+    return GsonBuilder().setPrettyPrinting().create().toJson(root)
+}
+
+private fun parseProfilesImportJson(raw: String): List<StoredEqProfile> {
+    val root = runCatching { JsonParser.parseString(raw) }
+        .getOrElse { throw IllegalArgumentException("Invalid JSON") }
+    if (!root.isJsonObject) {
+        throw IllegalArgumentException("Invalid JSON: root must be an object")
+    }
+    val obj = root.asJsonObject
+    val appElement = obj.get("app")
+    if (appElement == null || !appElement.isJsonPrimitive ||
+        !appElement.asJsonPrimitive.isString ||
+        !appElement.asString.equals("AI Equalizer", ignoreCase = true)
+    ) {
+        throw IllegalArgumentException("Not an AI Equalizer profile file")
+    }
+    val versionElement = obj.get("formatVersion")
+    if (versionElement == null || !versionElement.isJsonPrimitive ||
+        !versionElement.asJsonPrimitive.isNumber
+    ) {
+        throw IllegalArgumentException("Missing or invalid formatVersion")
+    }
+    val version = runCatching { versionElement.asInt }.getOrNull()
+        ?: throw IllegalArgumentException("Invalid formatVersion")
+    if (version != 1) {
+        throw IllegalArgumentException("Unsupported formatVersion $version (expected 1)")
+    }
+    val profilesElement = obj.get("profiles")
+    if (profilesElement == null || !profilesElement.isJsonArray) {
+        throw IllegalArgumentException("Missing profiles list")
+    }
+    val profileArray = profilesElement.asJsonArray
+    val result = mutableListOf<StoredEqProfile>()
+    for (index in 0 until profileArray.size()) {
+        val element = profileArray.get(index)
+        if (!element.isJsonObject) {
+            throw IllegalArgumentException("Profile #${index + 1} must be an object")
+        }
+        val profileObj = element.asJsonObject
+        val nameElement = profileObj.get("name")
+        if (nameElement == null || !nameElement.isJsonPrimitive ||
+            !nameElement.asJsonPrimitive.isString ||
+            nameElement.asString.trim().isEmpty()
+        ) {
+            throw IllegalArgumentException("Profile #${index + 1} has an empty or invalid name")
+        }
+        val name = nameElement.asString.trim()
+        val gainsElement = profileObj.get("gains")
+        if (gainsElement == null || !gainsElement.isJsonArray) {
+            throw IllegalArgumentException("Profile \"$name\" is missing gains array")
+        }
+        val gainsArray = gainsElement.asJsonArray
+        if (gainsArray.size() != AudioProcessingManager.BAND_COUNT) {
+            throw IllegalArgumentException(
+                "Profile \"$name\" must have exactly ${AudioProcessingManager.BAND_COUNT} gains (found ${gainsArray.size()})"
+            )
+        }
+        val gains = MutableList(AudioProcessingManager.BAND_COUNT) { 0f }
+        for (i in 0 until AudioProcessingManager.BAND_COUNT) {
+            val gainElement = gainsArray.get(i)
+            if (gainElement == null || !gainElement.isJsonPrimitive ||
+                !gainElement.asJsonPrimitive.isNumber
+            ) {
+                throw IllegalArgumentException("Profile \"$name\" gain #${i + 1} is not a number")
+            }
+            val value = runCatching { gainElement.asFloat }.getOrNull()
+                ?: throw IllegalArgumentException("Profile \"$name\" gain #${i + 1} is invalid")
+            if (!value.isFinite()) {
+                throw IllegalArgumentException("Profile \"$name\" gain #${i + 1} is not finite")
+            }
+            gains[i] = value.coerceIn(
+                AudioProcessingManager.MIN_GAIN,
+                AudioProcessingManager.MAX_GAIN
+            )
+        }
+        val limiterEnabledElement = profileObj.get("limiterEnabled")
+        val limiterEnabled = when {
+            limiterEnabledElement == null || limiterEnabledElement.isJsonNull -> false
+            limiterEnabledElement.isJsonPrimitive &&
+                limiterEnabledElement.asJsonPrimitive.isBoolean ->
+                runCatching { limiterEnabledElement.asBoolean }.getOrDefault(false)
+            else -> throw IllegalArgumentException(
+                "Profile \"$name\" limiterEnabled must be boolean"
+            )
+        }
+        val limiterThreshold = parseOptionalProfileNumber(
+            profileObj,
+            "limiterThreshold",
+            name,
+            AudioProcessingManager.LIMITER_DEFAULT_THRESHOLD,
+            AudioProcessingManager.LIMITER_MIN_THRESHOLD,
+            AudioProcessingManager.LIMITER_MAX_THRESHOLD
+        )
+        val limiterAttack = parseOptionalProfileNumber(
+            profileObj,
+            "limiterAttackTime",
+            name,
+            AudioProcessingManager.LIMITER_DEFAULT_ATTACK,
+            AudioProcessingManager.LIMITER_MIN_ATTACK,
+            AudioProcessingManager.LIMITER_MAX_ATTACK
+        )
+        val limiterRelease = parseOptionalProfileNumber(
+            profileObj,
+            "limiterReleaseTime",
+            name,
+            AudioProcessingManager.LIMITER_DEFAULT_RELEASE,
+            AudioProcessingManager.LIMITER_MIN_RELEASE,
+            AudioProcessingManager.LIMITER_MAX_RELEASE
+        )
+        val limiterRatio = parseOptionalProfileNumber(
+            profileObj,
+            "limiterRatio",
+            name,
+            AudioProcessingManager.LIMITER_DEFAULT_RATIO,
+            AudioProcessingManager.LIMITER_MIN_RATIO,
+            AudioProcessingManager.LIMITER_MAX_RATIO
+        )
+        val limiterPostGain = parseOptionalProfileNumber(
+            profileObj,
+            "limiterPostGain",
+            name,
+            AudioProcessingManager.LIMITER_DEFAULT_POST_GAIN,
+            AudioProcessingManager.LIMITER_MIN_POST_GAIN,
+            AudioProcessingManager.LIMITER_MAX_POST_GAIN
+        )
+        val limiterAutoGainElement = profileObj.get("limiterAutoGain")
+        val limiterAutoGain = when {
+            limiterAutoGainElement == null || limiterAutoGainElement.isJsonNull -> true
+            limiterAutoGainElement.isJsonPrimitive &&
+                limiterAutoGainElement.asJsonPrimitive.isBoolean ->
+                runCatching { limiterAutoGainElement.asBoolean }.getOrDefault(true)
+            else -> throw IllegalArgumentException(
+                "Profile \"$name\" limiterAutoGain must be boolean"
+            )
+        }
+        result.add(
+            StoredEqProfile(
+                name = name,
+                values = gains,
+                limiterEnabled = limiterEnabled,
+                limiterThreshold = limiterThreshold,
+                limiterAttackTime = limiterAttack,
+                limiterReleaseTime = limiterRelease,
+                limiterRatio = limiterRatio,
+                limiterPostGain = limiterPostGain,
+                limiterAutoGain = limiterAutoGain
+            )
+        )
+    }
+    if (result.isEmpty()) {
+        throw IllegalArgumentException("No profiles found in file")
+    }
+    return result
+}
+
+private fun parseOptionalProfileNumber(
+    profileObj: JsonObject,
+    key: String,
+    profileName: String,
+    defaultValue: Float,
+    min: Float,
+    max: Float
+): Float {
+    val element = profileObj.get(key)
+    if (element == null || element.isJsonNull) return defaultValue
+    if (!element.isJsonPrimitive || !element.asJsonPrimitive.isNumber) {
+        throw IllegalArgumentException("Profile \"$profileName\" $key must be a number")
+    }
+    val value = runCatching { element.asFloat }.getOrNull()
+        ?: throw IllegalArgumentException("Profile \"$profileName\" $key is invalid")
+    if (!value.isFinite()) {
+        throw IllegalArgumentException("Profile \"$profileName\" $key is not finite")
+    }
+    return value.coerceIn(min, max)
+}
+
+private fun parseGainInput(raw: String): Float? {
+    val normalized = raw.trim().replace(',', '.')
+    if (normalized.isEmpty()) return null
+    val value = normalized.toFloatOrNull() ?: return null
+    return if (value.isFinite()) value else null
+}
+
+private fun formatGainInput(value: Float): String {
+    if (abs(value) < 0.0005f) return "0"
+    return String.format(Locale.US, "%.1f", value)
+}
+
+private fun formatExactFrequency(freq: Float): String =
+    if (freq == freq.toInt().toFloat()) "${freq.toInt()} Hz" else "$freq Hz"
 
 private fun statusText(status: DspStatus): String {
     val state = when {
