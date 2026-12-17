@@ -60,7 +60,7 @@ class SpectrumAnalyzer {
         val bins = fft.size / 2
         if (bins <= 0) return List(AudioProcessingManager.BAND_COUNT) { 0f }
         val binHz = if (samplingRate > 0) {
-            samplingRate.toFloat() / fft.size.toFloat()
+            (samplingRate.toFloat() / 1000f) / fft.size.toFloat()
         } else {
             44100f / 1024f
         }

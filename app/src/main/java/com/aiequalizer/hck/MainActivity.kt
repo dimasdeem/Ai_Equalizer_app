@@ -243,9 +243,9 @@ private fun VerticalFader(
             var dragValue = currentValue
             detectVerticalDragGestures(
                 onDragStart = { dragValue = currentValue },
-                onDrag = { change, dragAmount ->
+                onVerticalDrag = { change, dragAmount ->
                     change.consume()
-                    val delta = -(dragAmount.y / usable) *
+                    val delta = -(dragAmount / usable) *
                         (AudioProcessingManager.MAX_GAIN - AudioProcessingManager.MIN_GAIN)
                     dragValue = (dragValue + delta)
                         .coerceIn(AudioProcessingManager.MIN_GAIN, AudioProcessingManager.MAX_GAIN)
