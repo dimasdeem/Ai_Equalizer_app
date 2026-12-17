@@ -19,9 +19,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         const val RAW_MIN_DB = -60f
         const val DISPLAY_MIN_DB = -60f
         const val DISPLAY_MAX_DB = 48f
-        const val RISE_FACTOR = 0.6f
-        const val FALL_STEP = 0.035f
-        const val PEAK_FALL_STEP = 0.008f
+        const val RISE_FACTOR = 0.88f
+        const val FALL_FACTOR = 0.55f
+        const val PEAK_FALL_FACTOR = 0.35f
+        const val PEAK_FALL_MIN = 0.02f
     }
 
     private val prefs = PreferenceManager.getInstance(app)
@@ -655,14 +656,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val next = if (target >= current) {
                     current + (target - current) * RISE_FACTOR
                 } else {
-                    maxOf(target, current - FALL_STEP)
+                    current - (current - target) * FALL_FACTOR
                 }
                 spectrumBands[i] = next
                 val peak = spectrumPeaks[i]
                 spectrumPeaks[i] = if (next >= peak) {
                     next
                 } else {
-                    maxOf(next, peak - PEAK_FALL_STEP)
+                    val drop = maxOf(PEAK_FALL_MIN, (peak - next) * PEAK_FALL_FACTOR)
+                    maxOf(next, peak - drop)
                 }
             }
         }

@@ -1,3 +1,14 @@
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+val generatedVersionCode = (System.currentTimeMillis() / 1_000L).toInt()
+require(generatedVersionCode in 1..2_100_000_000) {
+    "versionCode epoch di luar rentang Android yang didukung"
+}
+val generatedVersionName = LocalDate.now(ZoneId.of("Asia/Jakarta"))
+    .format(DateTimeFormatter.ofPattern("dd.MM.yy"))
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,8 +23,8 @@ android {
         applicationId = "com.aiequalizer.hck"
         minSdk = 29
         targetSdk = 36
-        versionCode = 62
-        versionName = "1.62"
+        versionCode = generatedVersionCode
+        versionName = generatedVersionName
     }
 
     buildTypes {

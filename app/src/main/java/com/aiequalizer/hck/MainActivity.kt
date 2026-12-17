@@ -575,7 +575,7 @@ private fun SpectrumSection(
                         peaks = peaks,
                         modifier = Modifier
                             .width(contentWidth)
-                            .height(140.dp)
+                            .height(128.dp)
                     )
                     Row(
                         modifier = Modifier.width(contentWidth),
@@ -610,7 +610,7 @@ private fun SpectrumCanvas(bands: List<Float>, peaks: List<Float>, modifier: Mod
         val h = size.height
         val columnWidth = 56.dp.toPx()
         val gap = 4.dp.toPx()
-        val barWidth = 34.dp.toPx()
+        val barWidth = 18.dp.toPx()
         val topPad = 2.dp.toPx()
         val usableHeight = (h - topPad * 2f).coerceAtLeast(1f)
 
@@ -639,7 +639,7 @@ private fun SpectrumCanvas(bands: List<Float>, peaks: List<Float>, modifier: Mod
                     ),
                     topLeft = Offset(left, h - topPad - barHeight),
                     size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(barWidth / 2f)
+                    cornerRadius = CornerRadius(minOf(barWidth / 3f, 2.dp.toPx()))
                 )
             }
             if (peak > 0.01f) {
@@ -648,7 +648,7 @@ private fun SpectrumCanvas(bands: List<Float>, peaks: List<Float>, modifier: Mod
                     color = peakColor,
                     start = Offset(left, peakY),
                     end = Offset(left + barWidth, peakY),
-                    strokeWidth = 2.dp.toPx(),
+                    strokeWidth = 1.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
@@ -840,8 +840,23 @@ private fun ProfileSection(viewModel: MainViewModel) {
     }
 }
 
+private enum class LimiterParam {
+    THRESHOLD,
+    ATTACK,
+    RELEASE,
+    RATIO,
+    POST_GAIN
+}
+
 @Composable
 private fun LimiterSection(viewModel: MainViewModel) {
+    var dialogParam by remember { mutableStateOf<LimiterParam?>(null) }
+    val effectivePostGain = if (viewModel.limiterAutoGain) {
+        viewModel.effectiveLimiterPostGain()
+    } else {
+        viewModel.limiterPostGain
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.medium,
@@ -861,28 +876,36 @@ private fun LimiterSection(viewModel: MainViewModel) {
                     onCheckedChange = { viewModel.updateLimiterEnabled(it) }
                 )
             }
+            Text(
+                "Tap a value chip to type it manually; sliders remain available.",
+                style = MaterialTheme.typography.bodySmall
+            )
             LimiterSlider(
                 label = "Threshold: ${String.format(Locale.US, "%.1f", viewModel.limiterThreshold)} dB",
                 value = viewModel.limiterThreshold,
                 range = AudioProcessingManager.LIMITER_MIN_THRESHOLD..AudioProcessingManager.LIMITER_MAX_THRESHOLD,
+                onLabelClick = { dialogParam = LimiterParam.THRESHOLD },
                 onChange = { viewModel.updateLimiterThreshold(it) }
             )
             LimiterSlider(
                 label = "Attack: ${String.format(Locale.US, "%.1f", viewModel.limiterAttackTime)} ms",
                 value = viewModel.limiterAttackTime,
                 range = AudioProcessingManager.LIMITER_MIN_ATTACK..AudioProcessingManager.LIMITER_MAX_ATTACK,
+                onLabelClick = { dialogParam = LimiterParam.ATTACK },
                 onChange = { viewModel.updateLimiterAttackTime(it) }
             )
             LimiterSlider(
                 label = "Release: ${String.format(Locale.US, "%.0f", viewModel.limiterReleaseTime)} ms",
                 value = viewModel.limiterReleaseTime,
                 range = AudioProcessingManager.LIMITER_MIN_RELEASE..AudioProcessingManager.LIMITER_MAX_RELEASE,
+                onLabelClick = { dialogParam = LimiterParam.RELEASE },
                 onChange = { viewModel.updateLimiterReleaseTime(it) }
             )
             LimiterSlider(
                 label = "Ratio: ${String.format(Locale.US, "%.1f", viewModel.limiterRatio)} : 1",
                 value = viewModel.limiterRatio,
                 range = AudioProcessingManager.LIMITER_MIN_RATIO..AudioProcessingManager.LIMITER_MAX_RATIO,
+                onLabelClick = { dialogParam = LimiterParam.RATIO },
                 onChange = { viewModel.updateLimiterRatio(it) }
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -898,20 +921,103 @@ private fun LimiterSection(viewModel: MainViewModel) {
                     onCheckedChange = { viewModel.updateLimiterAutoGain(it) }
                 )
             }
-            val effectivePostGain = if (viewModel.limiterAutoGain) {
-                viewModel.effectiveLimiterPostGain()
-            } else {
-                viewModel.limiterPostGain
-            }
             LimiterSlider(
                 label = "Post Gain: ${String.format(Locale.US, "%+.1f", effectivePostGain)} dB" +
                     if (viewModel.limiterAutoGain) " (auto)" else "",
                 value = effectivePostGain,
                 range = AudioProcessingManager.LIMITER_MIN_POST_GAIN..AudioProcessingManager.LIMITER_MAX_POST_GAIN,
                 enabled = !viewModel.limiterAutoGain,
+                onLabelClick = { dialogParam = LimiterParam.POST_GAIN },
                 onChange = { viewModel.updateLimiterPostGain(it) }
             )
         }
+    }
+
+    when (dialogParam) {
+        LimiterParam.THRESHOLD -> ManualNumberDialog(
+            dialogKey = "limiter_threshold",
+            title = "Threshold",
+            fieldLabel = "Threshold (dB)",
+            currentValue = viewModel.limiterThreshold,
+            min = AudioProcessingManager.LIMITER_MIN_THRESHOLD,
+            max = AudioProcessingManager.LIMITER_MAX_THRESHOLD,
+            unit = "dB",
+            steps = listOf("-1" to -1f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+1" to 1f),
+            onDismiss = { dialogParam = null },
+            onApply = {
+                viewModel.updateLimiterThreshold(it)
+                dialogParam = null
+            }
+        )
+        LimiterParam.ATTACK -> ManualNumberDialog(
+            dialogKey = "limiter_attack",
+            title = "Attack",
+            fieldLabel = "Attack (ms)",
+            currentValue = viewModel.limiterAttackTime,
+            min = AudioProcessingManager.LIMITER_MIN_ATTACK,
+            max = AudioProcessingManager.LIMITER_MAX_ATTACK,
+            unit = "ms",
+            steps = listOf("-1" to -1f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+1" to 1f),
+            onDismiss = { dialogParam = null },
+            onApply = {
+                viewModel.updateLimiterAttackTime(it)
+                dialogParam = null
+            }
+        )
+        LimiterParam.RELEASE -> ManualNumberDialog(
+            dialogKey = "limiter_release",
+            title = "Release",
+            fieldLabel = "Release (ms)",
+            currentValue = viewModel.limiterReleaseTime,
+            min = AudioProcessingManager.LIMITER_MIN_RELEASE,
+            max = AudioProcessingManager.LIMITER_MAX_RELEASE,
+            unit = "ms",
+            steps = listOf("-100" to -100f, "-10" to -10f, "+10" to 10f, "+100" to 100f),
+            onDismiss = { dialogParam = null },
+            onApply = {
+                viewModel.updateLimiterReleaseTime(it)
+                dialogParam = null
+            }
+        )
+        LimiterParam.RATIO -> ManualNumberDialog(
+            dialogKey = "limiter_ratio",
+            title = "Ratio",
+            fieldLabel = "Ratio",
+            currentValue = viewModel.limiterRatio,
+            min = AudioProcessingManager.LIMITER_MIN_RATIO,
+            max = AudioProcessingManager.LIMITER_MAX_RATIO,
+            unit = ": 1",
+            steps = listOf("-1" to -1f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+1" to 1f),
+            onDismiss = { dialogParam = null },
+            onApply = {
+                viewModel.updateLimiterRatio(it)
+                dialogParam = null
+            }
+        )
+        LimiterParam.POST_GAIN -> ManualNumberDialog(
+            dialogKey = "limiter_post_gain",
+            title = "Post Gain",
+            fieldLabel = "Post Gain (dB)",
+            currentValue = effectivePostGain,
+            min = AudioProcessingManager.LIMITER_MIN_POST_GAIN,
+            max = AudioProcessingManager.LIMITER_MAX_POST_GAIN,
+            unit = "dB",
+            steps = listOf("-1" to -1f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+1" to 1f),
+            note = if (viewModel.limiterAutoGain) {
+                "Auto-gain is ON: current ${String.format(Locale.US, "%+.1f", effectivePostGain)} dB is computed from threshold and ratio. Applying a manual value turns Auto-gain OFF."
+            } else {
+                "Manual post-gain mode."
+            },
+            onDismiss = { dialogParam = null },
+            onApply = { value ->
+                if (viewModel.limiterAutoGain) {
+                    viewModel.updateLimiterAutoGain(false)
+                }
+                viewModel.updateLimiterPostGain(value)
+                dialogParam = null
+            }
+        )
+        null -> Unit
     }
 }
 
@@ -921,10 +1027,27 @@ private fun LimiterSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     enabled: Boolean = true,
+    onLabelClick: (() -> Unit)? = null,
     onChange: (Float) -> Unit
 ) {
     Column {
-        Text(label, style = MaterialTheme.typography.bodySmall)
+        if (onLabelClick != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.clickable { onLabelClick?.invoke() }
+            ) {
+                Text(
+                    label,
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+            }
+        } else {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+        }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
@@ -932,6 +1055,104 @@ private fun LimiterSlider(
             enabled = enabled
         )
     }
+}
+
+@Composable
+private fun ManualNumberDialog(
+    dialogKey: String,
+    title: String,
+    fieldLabel: String,
+    currentValue: Float,
+    min: Float,
+    max: Float,
+    unit: String,
+    steps: List<Pair<String, Float>>,
+    note: String? = null,
+    onDismiss: () -> Unit,
+    onApply: (Float) -> Unit
+) {
+    var input by remember(dialogKey) { mutableStateOf(formatDecimalInput(currentValue)) }
+    var error by remember(dialogKey) { mutableStateOf<String?>(null) }
+    val rangeText = "${formatBound(min)} .. ${formatBound(max)}" + if (unit.isNotBlank()) " $unit" else ""
+
+    fun validate(): Float? {
+        val parsed = parseDecimalInput(input)
+        if (parsed == null) {
+            error = "Enter a valid number (e.g. 0 or -3,5)"
+            return null
+        }
+        if (parsed < min || parsed > max) {
+            error = "Value must be between ${formatBound(min)} and ${formatBound(max)}" +
+                if (unit.isNotBlank()) " $unit" else ""
+            return null
+        }
+        error = null
+        return parsed
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!note.isNullOrBlank()) {
+                    Text(note, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        error = null
+                    },
+                    label = { Text(fieldLabel) },
+                    singleLine = true,
+                    isError = error != null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (error != null) {
+                    Text(
+                        error.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    steps.forEach { (label, step) ->
+                        OutlinedButton(
+                            onClick = {
+                                val base = parseDecimalInput(input) ?: currentValue
+                                val next = (base + step).coerceIn(min, max)
+                                input = formatDecimalInput(next)
+                                error = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)
+                        ) {
+                            Text(label, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+                Text("Range: $rangeText", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val value = validate()
+                if (value != null) onApply(value)
+            }) {
+                Text("Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -1269,6 +1490,24 @@ private fun parseOptionalProfileNumber(
     }
     return value.coerceIn(min, max)
 }
+
+private fun parseDecimalInput(raw: String): Float? {
+    val normalized = raw.trim().replace(',', '.')
+    if (normalized.isEmpty()) return null
+    val value = normalized.toFloatOrNull() ?: return null
+    return if (value.isFinite()) value else null
+}
+
+private fun formatDecimalInput(value: Float): String {
+    if (!value.isFinite()) return "0"
+    val formatted = String.format(Locale.US, "%.3f", value)
+        .trimEnd('0')
+        .trimEnd('.')
+    return if (formatted.isEmpty() || formatted == "-0") "0" else formatted
+}
+
+private fun formatBound(value: Float): String =
+    if (value == value.toInt().toFloat()) value.toInt().toString() else String.format(Locale.US, "%.1f", value)
 
 private fun parseGainInput(raw: String): Float? {
     val normalized = raw.trim().replace(',', '.')
