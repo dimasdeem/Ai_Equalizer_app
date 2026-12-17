@@ -1,7 +1,7 @@
 package com.arshilgenius.aiequilizer
 
 data class EqualizerData(
-    var bands: Int = 12,
+    var bands: Int = 31,
     var enabled: Boolean = false,
     var singleBandAdjustment: Boolean = false,
     var values: MutableList<Float> = mutableListOf()

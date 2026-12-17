@@ -58,7 +58,7 @@ class AudioProcessingService : Service() {
             addAction(AudioSessionReceiver.ACTION_CLOSE_SESSION)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { registerReceiver(audioSessionReceiver, sessionFilter, Context.RECEIVER_NOT_EXPORTED) }
+            runCatching { registerReceiver(audioSessionReceiver, sessionFilter, Context.RECEIVER_EXPORTED) }
         } else {
             runCatching { registerReceiver(audioSessionReceiver, sessionFilter) }
         }

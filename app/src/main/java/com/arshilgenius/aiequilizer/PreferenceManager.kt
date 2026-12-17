@@ -76,7 +76,7 @@ class PreferenceManager private constructor(context: Context) {
     }
 
     fun getEqualizer(): EqualizerData {
-        val bands = prefs.getInt(KEY_BANDS, 12)
+        val bands = prefs.getInt(KEY_BANDS, 31)
         val values: MutableList<Float> = prefs.getString(KEY_EQUALIZER_VALUES, null)?.let { raw ->
             runCatching {
                 gson.fromJson(raw, Array<Float>::class.java)?.toMutableList() ?: mutableListOf()

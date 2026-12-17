@@ -21,11 +21,14 @@ class AudioSessionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         if (intent == null) return
         try {
-            if (intent.action != ACTION_OPEN_SESSION) return
+            val action = intent.action ?: return
             val sessionId = intent.getIntExtra(EXTRA_AUDIO_SESSION, -1)
-            if (sessionId < 0) return
+            if (sessionId <= 0) return
             val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME) ?: ""
-            AudioProcessingManager.updateSessionId(sessionId, pkg)
+            when (action) {
+                ACTION_OPEN_SESSION -> AudioProcessingManager.onSessionOpened(sessionId, pkg)
+                ACTION_CLOSE_SESSION -> AudioProcessingManager.onSessionClosed(sessionId)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to handle audio session broadcast", t)
         }
