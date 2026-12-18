@@ -188,6 +188,10 @@ private fun EqualizerScreen(viewModel: MainViewModel) {
         if (viewModel.showLimiterSection) {
             LimiterSection(viewModel)
         }
+
+        if (viewModel.showNoiseGateSection) {
+            NoiseGateSection(viewModel)
+        }
     }
 
     manualEditBand?.let { index ->
@@ -222,6 +226,9 @@ private fun FeatureToggleRow(viewModel: MainViewModel) {
         }
         FeatureToggleChip("Limiter", viewModel.showLimiterSection) {
             viewModel.updateShowLimiterSection(it)
+        }
+        FeatureToggleChip("Noise Gate", viewModel.showNoiseGateSection) {
+            viewModel.updateShowNoiseGateSection(it)
         }
     }
 }
@@ -676,7 +683,19 @@ private fun ProfileSection(viewModel: MainViewModel) {
                     limiterReleaseTime = it.limiterReleaseTime,
                     limiterRatio = it.limiterRatio,
                     limiterPostGain = it.limiterPostGain,
-                    limiterAutoGain = it.limiterAutoGain
+                    limiterAutoGain = it.limiterAutoGain,
+                    noiseGateEnabled = it.noiseGateEnabled,
+                    noiseGateThreshold = it.noiseGateThreshold,
+                    noiseGateCutoffFrequency = it.noiseGateCutoffFrequency,
+                    noiseGateAttackTime = it.noiseGateAttackTime,
+                    noiseGateReleaseTime = it.noiseGateReleaseTime,
+                    noiseGateHoldTime = it.noiseGateHoldTime,
+                    noiseGateRatio = it.noiseGateRatio,
+                    noiseGateKneeWidth = it.noiseGateKneeWidth,
+                    noiseGateExpanderThreshold = it.noiseGateExpanderThreshold,
+                    noiseGateExpanderRatio = it.noiseGateExpanderRatio,
+                    noiseGatePreGain = it.noiseGatePreGain,
+                    noiseGatePostGain = it.noiseGatePostGain
                 )
             }
             scope.launch {
@@ -1021,6 +1040,247 @@ private fun LimiterSection(viewModel: MainViewModel) {
     }
 }
 
+
+private enum class NoiseGateParam {
+    THRESHOLD,
+    CUTOFF_FREQUENCY,
+    ATTACK,
+    RELEASE,
+    HOLD_TIME,
+    RATIO,
+    KNEE_WIDTH,
+    EXPANDER_THRESHOLD,
+    EXPANDER_RATIO,
+    PRE_GAIN,
+    POST_GAIN
+}
+
+private data class NoiseGateControl(
+    val param: NoiseGateParam,
+    val title: String,
+    val fieldLabel: String,
+    val label: String,
+    val value: Float,
+    val min: Float,
+    val max: Float,
+    val unit: String,
+    val steps: List<Pair<String, Float>>,
+    val note: String? = null,
+    val onChange: (Float) -> Unit
+)
+
+@Composable
+private fun NoiseGateSection(viewModel: MainViewModel) {
+    var dialogParam by remember { mutableStateOf<NoiseGateParam?>(null) }
+    val controls = listOf(
+        NoiseGateControl(
+            param = NoiseGateParam.THRESHOLD,
+            title = "Threshold",
+            fieldLabel = "Threshold (dB)",
+            label = "Threshold: ${String.format(Locale.US, "%.1f", viewModel.noiseGateThreshold)} dB",
+            value = viewModel.noiseGateThreshold,
+            min = AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+            max = AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+            unit = "dB",
+            steps = listOf("-10" to -10f, "-1" to -1f, "+1" to 1f, "+10" to 10f),
+            onChange = { viewModel.updateNoiseGateThreshold(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.CUTOFF_FREQUENCY,
+            title = "Cutoff Frequency",
+            fieldLabel = "Cutoff Frequency (Hz)",
+            label = "Cutoff Frequency: " +
+                "${String.format(Locale.US, "%.1f", viewModel.noiseGateCutoffFrequency)} Hz",
+            value = viewModel.noiseGateCutoffFrequency,
+            min = AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+            max = AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+            unit = "Hz",
+            steps = listOf("-1000" to -1000f, "-100" to -100f, "+100" to 100f, "+1000" to 1000f),
+            note = "Cutoff Frequency is the upper limit of the MBC band. " +
+                "Use 20000 Hz for full-range processing.",
+            onChange = { viewModel.updateNoiseGateCutoffFrequency(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.ATTACK,
+            title = "Attack",
+            fieldLabel = "Attack (ms)",
+            label = "Attack: ${String.format(Locale.US, "%.1f", viewModel.noiseGateAttackTime)} ms",
+            value = viewModel.noiseGateAttackTime,
+            min = AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+            max = AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+            unit = "ms",
+            steps = listOf("-10" to -10f, "-1" to -1f, "+1" to 1f, "+10" to 10f),
+            onChange = { viewModel.updateNoiseGateAttackTime(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.RELEASE,
+            title = "Release",
+            fieldLabel = "Release (ms)",
+            label = "Release: ${String.format(Locale.US, "%.1f", viewModel.noiseGateReleaseTime)} ms",
+            value = viewModel.noiseGateReleaseTime,
+            min = AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+            max = AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+            unit = "ms",
+            steps = listOf("-100" to -100f, "-10" to -10f, "+10" to 10f, "+100" to 100f),
+            onChange = { viewModel.updateNoiseGateReleaseTime(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.HOLD_TIME,
+            title = "Hold Time",
+            fieldLabel = "Hold Time (ms)",
+            label = "Hold Time: ${String.format(Locale.US, "%.1f", viewModel.noiseGateHoldTime)} ms",
+            value = viewModel.noiseGateHoldTime,
+            min = AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+            max = AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+            unit = "ms",
+            steps = listOf("-100" to -100f, "-10" to -10f, "+10" to 10f, "+100" to 100f),
+            note = "Hold Time is saved in settings and profiles. Android " +
+                "DynamicsProcessing MbcBand has no hold parameter, so it is not sent to DSP.",
+            onChange = { viewModel.updateNoiseGateHoldTime(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.RATIO,
+            title = "Ratio",
+            fieldLabel = "Ratio",
+            label = "Ratio: ${String.format(Locale.US, "%.1f", viewModel.noiseGateRatio)}:1",
+            value = viewModel.noiseGateRatio,
+            min = AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+            max = AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+            unit = ":1",
+            steps = listOf("-10" to -10f, "-1" to -1f, "+1" to 1f, "+10" to 10f),
+            onChange = { viewModel.updateNoiseGateRatio(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.KNEE_WIDTH,
+            title = "Knee Width",
+            fieldLabel = "Knee Width (dB)",
+            label = "Knee Width: ${String.format(Locale.US, "%.1f", viewModel.noiseGateKneeWidth)} dB",
+            value = viewModel.noiseGateKneeWidth,
+            min = AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+            max = AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+            unit = "dB",
+            steps = listOf("-10" to -10f, "-1" to -1f, "+1" to 1f, "+10" to 10f),
+            onChange = { viewModel.updateNoiseGateKneeWidth(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.EXPANDER_THRESHOLD,
+            title = "Expander Threshold",
+            fieldLabel = "Expander Threshold (dB)",
+            label = "Expander Threshold: " +
+                "${String.format(Locale.US, "%.1f", viewModel.noiseGateExpanderThreshold)} dB",
+            value = viewModel.noiseGateExpanderThreshold,
+            min = AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+            max = AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+            unit = "dB",
+            steps = listOf("-10" to -10f, "-1" to -1f, "+1" to 1f, "+10" to 10f),
+            onChange = { viewModel.updateNoiseGateExpanderThreshold(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.EXPANDER_RATIO,
+            title = "Expander Ratio",
+            fieldLabel = "Expander Ratio",
+            label = "Expander Ratio: " +
+                String.format(Locale.US, "%.2f", viewModel.noiseGateExpanderRatio),
+            value = viewModel.noiseGateExpanderRatio,
+            min = AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+            max = AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+            unit = "",
+            steps = listOf("-0.1" to -0.1f, "-0.05" to -0.05f, "+0.05" to 0.05f, "+0.1" to 0.1f),
+            onChange = { viewModel.updateNoiseGateExpanderRatio(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.PRE_GAIN,
+            title = "Pre Gain",
+            fieldLabel = "Pre Gain (dB)",
+            label = "Pre Gain: ${String.format(Locale.US, "%+.1f", viewModel.noiseGatePreGain)} dB",
+            value = viewModel.noiseGatePreGain,
+            min = AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+            max = AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+            unit = "dB",
+            steps = listOf("-1" to -1f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+1" to 1f),
+            onChange = { viewModel.updateNoiseGatePreGain(it) }
+        ),
+        NoiseGateControl(
+            param = NoiseGateParam.POST_GAIN,
+            title = "Post Gain",
+            fieldLabel = "Post Gain (dB)",
+            label = "Post Gain: ${String.format(Locale.US, "%+.1f", viewModel.noiseGatePostGain)} dB",
+            value = viewModel.noiseGatePostGain,
+            min = AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+            max = AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+            unit = "dB",
+            steps = listOf("-1" to -1f, "-0.1" to -0.1f, "+0.1" to 0.1f, "+1" to 1f),
+            onChange = { viewModel.updateNoiseGatePostGain(it) }
+        )
+    )
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Noise Gate", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "DynamicsProcessing MBC noise gate stage",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                Switch(
+                    checked = viewModel.noiseGateEnabled,
+                    onCheckedChange = { viewModel.updateNoiseGateEnabled(it) }
+                )
+            }
+            Text(
+                "Noise Gate increases dynamic range by attenuating signals below " +
+                    "the threshold. Useful for reducing low-level noise and increasing clarity.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                "Tap a value chip to type it manually; sliders remain available. " +
+                    "Cutoff Frequency is the MBC band upper limit; use 20000 Hz for full range. " +
+                    "Hold Time is saved in profiles, but Android DynamicsProcessing has no " +
+                    "hold parameter.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            controls.forEach { control ->
+                LimiterSlider(
+                    label = control.label,
+                    value = control.value,
+                    range = control.min..control.max,
+                    onLabelClick = { dialogParam = control.param },
+                    onChange = control.onChange
+                )
+            }
+        }
+    }
+
+    val dialogControl = controls.firstOrNull { it.param == dialogParam }
+    if (dialogControl != null) {
+        ManualNumberDialog(
+            dialogKey = "noise_gate_${dialogControl.param.name.lowercase()}",
+            title = dialogControl.title,
+            fieldLabel = dialogControl.fieldLabel,
+            currentValue = dialogControl.value,
+            min = dialogControl.min,
+            max = dialogControl.max,
+            unit = dialogControl.unit,
+            steps = dialogControl.steps,
+            note = dialogControl.note,
+            onDismiss = { dialogParam = null },
+            onApply = { value ->
+                dialogControl.onChange(value)
+                dialogParam = null
+            }
+        )
+    }
+}
+
 @Composable
 private fun LimiterSlider(
     label: String,
@@ -1311,6 +1571,84 @@ private fun buildProfilesExportJson(profiles: List<StoredEqProfile>): String {
             )
         )
         obj.addProperty("limiterAutoGain", profile.limiterAutoGain)
+        obj.addProperty("noiseGateEnabled", profile.noiseGateEnabled)
+        obj.addProperty(
+            "noiseGateThreshold",
+            profile.noiseGateThreshold.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+                AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD
+            )
+        )
+        obj.addProperty(
+            "noiseGateCutoffFrequency",
+            profile.noiseGateCutoffFrequency.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+                AudioProcessingManager.NOISE_GATE_MAX_CUTOFF
+            )
+        )
+        obj.addProperty(
+            "noiseGateAttackTime",
+            profile.noiseGateAttackTime.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+                AudioProcessingManager.NOISE_GATE_MAX_ATTACK
+            )
+        )
+        obj.addProperty(
+            "noiseGateReleaseTime",
+            profile.noiseGateReleaseTime.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+                AudioProcessingManager.NOISE_GATE_MAX_RELEASE
+            )
+        )
+        obj.addProperty(
+            "noiseGateHoldTime",
+            profile.noiseGateHoldTime.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+                AudioProcessingManager.NOISE_GATE_MAX_HOLD
+            )
+        )
+        obj.addProperty(
+            "noiseGateRatio",
+            profile.noiseGateRatio.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+                AudioProcessingManager.NOISE_GATE_MAX_RATIO
+            )
+        )
+        obj.addProperty(
+            "noiseGateKneeWidth",
+            profile.noiseGateKneeWidth.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+                AudioProcessingManager.NOISE_GATE_MAX_KNEE
+            )
+        )
+        obj.addProperty(
+            "noiseGateExpanderThreshold",
+            profile.noiseGateExpanderThreshold.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+                AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD
+            )
+        )
+        obj.addProperty(
+            "noiseGateExpanderRatio",
+            profile.noiseGateExpanderRatio.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+                AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO
+            )
+        )
+        obj.addProperty(
+            "noiseGatePreGain",
+            profile.noiseGatePreGain.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+                AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN
+            )
+        )
+        obj.addProperty(
+            "noiseGatePostGain",
+            profile.noiseGatePostGain.coerceIn(
+                AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+                AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN
+            )
+        )
         profileArray.add(obj)
     }
     root.add("profiles", profileArray)
@@ -1380,15 +1718,15 @@ private fun parseProfilesImportJson(raw: String): List<StoredEqProfile> {
             ) {
                 throw IllegalArgumentException("Profile \"$name\" gain #${i + 1} is not a number")
             }
-            val value = runCatching { gainElement.asFloat }.getOrNull()
+            val value = runCatching { gainElement.asDouble }.getOrNull()
                 ?: throw IllegalArgumentException("Profile \"$name\" gain #${i + 1} is invalid")
-            if (!value.isFinite()) {
+            if (value.isNaN()) {
                 throw IllegalArgumentException("Profile \"$name\" gain #${i + 1} is not finite")
             }
             gains[i] = value.coerceIn(
-                AudioProcessingManager.MIN_GAIN,
-                AudioProcessingManager.MAX_GAIN
-            )
+                AudioProcessingManager.MIN_GAIN.toDouble(),
+                AudioProcessingManager.MAX_GAIN.toDouble()
+            ).toFloat()
         }
         val limiterEnabledElement = profileObj.get("limiterEnabled")
         val limiterEnabled = when {
@@ -1450,6 +1788,100 @@ private fun parseProfilesImportJson(raw: String): List<StoredEqProfile> {
                 "Profile \"$name\" limiterAutoGain must be boolean"
             )
         }
+        val noiseGateEnabled = parseOptionalProfileBoolean(
+            profileObj,
+            "noiseGateEnabled",
+            name,
+            false
+        )
+        val noiseGateThreshold = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateThreshold",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD
+        )
+        val noiseGateCutoff = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateCutoffFrequency",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_MAX_CUTOFF
+        )
+        val noiseGateAttack = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateAttackTime",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK,
+            AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+            AudioProcessingManager.NOISE_GATE_MAX_ATTACK
+        )
+        val noiseGateRelease = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateReleaseTime",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE,
+            AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+            AudioProcessingManager.NOISE_GATE_MAX_RELEASE
+        )
+        val noiseGateHold = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateHoldTime",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD,
+            AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_HOLD
+        )
+        val noiseGateRatio = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateRatio",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO,
+            AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_RATIO
+        )
+        val noiseGateKnee = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateKneeWidth",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE,
+            AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+            AudioProcessingManager.NOISE_GATE_MAX_KNEE
+        )
+        val noiseGateExpanderThreshold = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateExpanderThreshold",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD
+        )
+        val noiseGateExpanderRatio = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGateExpanderRatio",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO
+        )
+        val noiseGatePreGain = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGatePreGain",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN
+        )
+        val noiseGatePostGain = parseOptionalProfileNumber(
+            profileObj,
+            "noiseGatePostGain",
+            name,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN
+        )
         result.add(
             StoredEqProfile(
                 name = name,
@@ -1460,7 +1892,19 @@ private fun parseProfilesImportJson(raw: String): List<StoredEqProfile> {
                 limiterReleaseTime = limiterRelease,
                 limiterRatio = limiterRatio,
                 limiterPostGain = limiterPostGain,
-                limiterAutoGain = limiterAutoGain
+                limiterAutoGain = limiterAutoGain,
+                noiseGateEnabled = noiseGateEnabled,
+                noiseGateThreshold = noiseGateThreshold,
+                noiseGateCutoffFrequency = noiseGateCutoff,
+                noiseGateAttackTime = noiseGateAttack,
+                noiseGateReleaseTime = noiseGateRelease,
+                noiseGateHoldTime = noiseGateHold,
+                noiseGateRatio = noiseGateRatio,
+                noiseGateKneeWidth = noiseGateKnee,
+                noiseGateExpanderThreshold = noiseGateExpanderThreshold,
+                noiseGateExpanderRatio = noiseGateExpanderRatio,
+                noiseGatePreGain = noiseGatePreGain,
+                noiseGatePostGain = noiseGatePostGain
             )
         )
     }
@@ -1468,6 +1912,20 @@ private fun parseProfilesImportJson(raw: String): List<StoredEqProfile> {
         throw IllegalArgumentException("No profiles found in file")
     }
     return result
+}
+
+private fun parseOptionalProfileBoolean(
+    profileObj: JsonObject,
+    key: String,
+    profileName: String,
+    defaultValue: Boolean
+): Boolean {
+    val element = profileObj.get(key)
+    if (element == null || element.isJsonNull) return defaultValue
+    if (!element.isJsonPrimitive || !element.asJsonPrimitive.isBoolean) {
+        throw IllegalArgumentException("Profile \"$profileName\" $key must be boolean")
+    }
+    return runCatching { element.asBoolean }.getOrDefault(defaultValue)
 }
 
 private fun parseOptionalProfileNumber(
@@ -1483,12 +1941,12 @@ private fun parseOptionalProfileNumber(
     if (!element.isJsonPrimitive || !element.asJsonPrimitive.isNumber) {
         throw IllegalArgumentException("Profile \"$profileName\" $key must be a number")
     }
-    val value = runCatching { element.asFloat }.getOrNull()
+    val value = runCatching { element.asDouble }.getOrNull()
         ?: throw IllegalArgumentException("Profile \"$profileName\" $key is invalid")
-    if (!value.isFinite()) {
+    if (value.isNaN()) {
         throw IllegalArgumentException("Profile \"$profileName\" $key is not finite")
     }
-    return value.coerceIn(min, max)
+    return value.coerceIn(min.toDouble(), max.toDouble()).toFloat()
 }
 
 private fun parseDecimalInput(raw: String): Float? {

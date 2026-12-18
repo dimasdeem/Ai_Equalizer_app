@@ -53,6 +53,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var limiterAutoGain by mutableStateOf(true)
         private set
 
+    var noiseGateEnabled by mutableStateOf(false)
+        private set
+
+    var noiseGateThreshold by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+    )
+        private set
+
+    var noiseGateCutoffFrequency by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+    )
+        private set
+
+    var noiseGateAttackTime by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+    )
+        private set
+
+    var noiseGateReleaseTime by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+    )
+        private set
+
+    var noiseGateHoldTime by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+    )
+        private set
+
+    var noiseGateRatio by mutableStateOf(AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO)
+        private set
+
+    var noiseGateKneeWidth by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+    )
+        private set
+
+    var noiseGateExpanderThreshold by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+    )
+        private set
+
+    var noiseGateExpanderRatio by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+    )
+        private set
+
+    var noiseGatePreGain by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+    )
+        private set
+
+    var noiseGatePostGain by mutableStateOf(
+        AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+    )
+        private set
+
     val profiles = mutableStateListOf<StoredEqProfile>()
 
     var activeProfileName by mutableStateOf<String?>(null)
@@ -74,6 +130,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     var showLimiterSection by mutableStateOf(true)
+        private set
+
+    var showNoiseGateSection by mutableStateOf(true)
         private set
 
     val spectrumBands = mutableStateListOf<Float>()
@@ -106,6 +165,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         AudioProcessingManager.setGains(gains.toList())
+        AudioProcessingManager.setNoiseGate(
+            noiseGateEnabled,
+            noiseGateThreshold,
+            noiseGateCutoffFrequency,
+            noiseGateAttackTime,
+            noiseGateReleaseTime,
+            noiseGateHoldTime,
+            noiseGateRatio,
+            noiseGateKneeWidth,
+            noiseGateExpanderThreshold,
+            noiseGateExpanderRatio,
+            noiseGatePreGain,
+            noiseGatePostGain
+        )
         AudioProcessingManager.setLimiter(
             limiterEnabled,
             limiterThreshold,
@@ -161,7 +234,82 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AudioProcessingManager.LIMITER_MAX_POST_GAIN
         )
         limiterAutoGain = lim.autoGainEnabled
+        val gate = prefs.getNoiseGate()
+        noiseGateEnabled = gate.enabled
+        noiseGateThreshold = sanitize(
+            gate.threshold,
+            AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+        )
+        noiseGateCutoffFrequency = sanitize(
+            gate.cutoffFrequency,
+            AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+        )
+        noiseGateAttackTime = sanitize(
+            gate.attackTime,
+            AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+            AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+        )
+        noiseGateReleaseTime = sanitize(
+            gate.releaseTime,
+            AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+            AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+        )
+        noiseGateHoldTime = sanitize(
+            gate.holdTime,
+            AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+        )
+        noiseGateRatio = sanitize(
+            gate.ratio,
+            AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+        )
+        noiseGateKneeWidth = sanitize(
+            gate.kneeWidth,
+            AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+            AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+        )
+        noiseGateExpanderThreshold = sanitize(
+            gate.expanderThreshold,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+        )
+        noiseGateExpanderRatio = sanitize(
+            gate.expanderRatio,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+        )
+        noiseGatePreGain = sanitize(
+            gate.preGain,
+            AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+        )
+        noiseGatePostGain = sanitize(
+            gate.postGain,
+            AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+        )
     }
+
+    private fun sanitize(
+        value: Float,
+        min: Float,
+        max: Float,
+        defaultValue: Float
+    ): Float = if (value.isFinite()) value.coerceIn(min, max) else defaultValue
 
     private fun loadSectionVisibility() {
         val visibility = prefs.getSectionVisibility()
@@ -169,6 +317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         showGraphSection = visibility.showGraph
         showSpectrumSection = visibility.showSpectrum
         showLimiterSection = visibility.showLimiter
+        showNoiseGateSection = visibility.showNoiseGate
     }
 
     private fun persistSectionVisibility() {
@@ -177,7 +326,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 showProfiles = showProfilesSection,
                 showGraph = showGraphSection,
                 showSpectrum = showSpectrumSection,
-                showLimiter = showLimiterSection
+                showLimiter = showLimiterSection,
+                showNoiseGate = showNoiseGateSection
             )
         )
     }
@@ -202,6 +352,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         persistSectionVisibility()
     }
 
+    fun updateShowNoiseGateSection(show: Boolean) {
+        showNoiseGateSection = show
+        persistSectionVisibility()
+    }
+
     private fun flatProfile(): StoredEqProfile =
         StoredEqProfile(
             name = "Flat",
@@ -212,7 +367,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             limiterReleaseTime = AudioProcessingManager.LIMITER_DEFAULT_RELEASE,
             limiterRatio = AudioProcessingManager.LIMITER_DEFAULT_RATIO,
             limiterPostGain = AudioProcessingManager.LIMITER_DEFAULT_POST_GAIN,
-            limiterAutoGain = true
+            limiterAutoGain = true,
+            noiseGateEnabled = false,
+            noiseGateThreshold = AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD,
+            noiseGateCutoffFrequency = AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF,
+            noiseGateAttackTime = AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK,
+            noiseGateReleaseTime = AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE,
+            noiseGateHoldTime = AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD,
+            noiseGateRatio = AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO,
+            noiseGateKneeWidth = AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE,
+            noiseGateExpanderThreshold =
+                AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD,
+            noiseGateExpanderRatio = AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO,
+            noiseGatePreGain = AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN,
+            noiseGatePostGain = AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
         )
 
     private fun loadProfiles() {
@@ -251,7 +419,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             AudioProcessingManager.LIMITER_MIN_POST_GAIN,
                             AudioProcessingManager.LIMITER_MAX_POST_GAIN
                         ),
-                        limiterAutoGain = stored.limiterAutoGain
+                        limiterAutoGain = stored.limiterAutoGain,
+                        noiseGateEnabled = stored.noiseGateEnabled,
+                        noiseGateThreshold = sanitize(
+                            stored.noiseGateThreshold,
+                            AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+                        ),
+                        noiseGateCutoffFrequency = sanitize(
+                            stored.noiseGateCutoffFrequency,
+                            AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+                            AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+                        ),
+                        noiseGateAttackTime = sanitize(
+                            stored.noiseGateAttackTime,
+                            AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+                            AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+                        ),
+                        noiseGateReleaseTime = sanitize(
+                            stored.noiseGateReleaseTime,
+                            AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+                            AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+                        ),
+                        noiseGateHoldTime = sanitize(
+                            stored.noiseGateHoldTime,
+                            AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+                            AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+                        ),
+                        noiseGateRatio = sanitize(
+                            stored.noiseGateRatio,
+                            AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+                            AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+                        ),
+                        noiseGateKneeWidth = sanitize(
+                            stored.noiseGateKneeWidth,
+                            AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+                            AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+                        ),
+                        noiseGateExpanderThreshold = sanitize(
+                            stored.noiseGateExpanderThreshold,
+                            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+                        ),
+                        noiseGateExpanderRatio = sanitize(
+                            stored.noiseGateExpanderRatio,
+                            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+                            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+                        ),
+                        noiseGatePreGain = sanitize(
+                            stored.noiseGatePreGain,
+                            AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+                            AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+                        ),
+                        noiseGatePostGain = sanitize(
+                            stored.noiseGatePostGain,
+                            AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+                            AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+                        )
                     )
                 )
             }
@@ -282,6 +517,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 autoGainEnabled = limiterAutoGain
             )
         )
+        prefs.saveNoiseGate(
+            NoiseGateData(
+                enabled = noiseGateEnabled,
+                threshold = noiseGateThreshold,
+                ratio = noiseGateRatio,
+                attackTime = noiseGateAttackTime,
+                releaseTime = noiseGateReleaseTime,
+                holdTime = noiseGateHoldTime,
+                kneeWidth = noiseGateKneeWidth,
+                preGain = noiseGatePreGain,
+                postGain = noiseGatePostGain,
+                expanderThreshold = noiseGateExpanderThreshold,
+                expanderRatio = noiseGateExpanderRatio,
+                cutoffFrequency = noiseGateCutoffFrequency
+            )
+        )
     }
 
     private fun updateProfileModified() {
@@ -298,6 +549,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 abs(active.limiterRatio - limiterRatio) > 0.001f ||
                 abs(active.limiterPostGain - limiterPostGain) > 0.001f ||
                 active.limiterAutoGain != limiterAutoGain ||
+                active.noiseGateEnabled != noiseGateEnabled ||
+                abs(active.noiseGateThreshold - noiseGateThreshold) > 0.001f ||
+                abs(active.noiseGateCutoffFrequency - noiseGateCutoffFrequency) > 0.001f ||
+                abs(active.noiseGateAttackTime - noiseGateAttackTime) > 0.001f ||
+                abs(active.noiseGateReleaseTime - noiseGateReleaseTime) > 0.001f ||
+                abs(active.noiseGateHoldTime - noiseGateHoldTime) > 0.001f ||
+                abs(active.noiseGateRatio - noiseGateRatio) > 0.001f ||
+                abs(active.noiseGateKneeWidth - noiseGateKneeWidth) > 0.001f ||
+                abs(active.noiseGateExpanderThreshold - noiseGateExpanderThreshold) > 0.001f ||
+                abs(active.noiseGateExpanderRatio - noiseGateExpanderRatio) > 0.001f ||
+                abs(active.noiseGatePreGain - noiseGatePreGain) > 0.001f ||
+                abs(active.noiseGatePostGain - noiseGatePostGain) > 0.001f ||
                 gains.indices.any { i ->
                     abs(gains[i] - active.values.getOrElse(i) { 0f }) > 0.001f
                 }
@@ -399,6 +662,141 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         applyLimiter()
     }
 
+    private fun applyNoiseGate() {
+        AudioProcessingManager.setNoiseGate(
+            noiseGateEnabled,
+            noiseGateThreshold,
+            noiseGateCutoffFrequency,
+            noiseGateAttackTime,
+            noiseGateReleaseTime,
+            noiseGateHoldTime,
+            noiseGateRatio,
+            noiseGateKneeWidth,
+            noiseGateExpanderThreshold,
+            noiseGateExpanderRatio,
+            noiseGatePreGain,
+            noiseGatePostGain
+        )
+        recomputeSpectrum(immediate = true)
+        updateProfileModified()
+        saveToPrefs()
+    }
+
+    fun updateNoiseGateEnabled(enabled: Boolean) {
+        noiseGateEnabled = enabled
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateThreshold(value: Float) {
+        noiseGateThreshold = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateCutoffFrequency(value: Float) {
+        noiseGateCutoffFrequency = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateAttackTime(value: Float) {
+        noiseGateAttackTime = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+            AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateReleaseTime(value: Float) {
+        noiseGateReleaseTime = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+            AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateHoldTime(value: Float) {
+        noiseGateHoldTime = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateRatio(value: Float) {
+        noiseGateRatio = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateKneeWidth(value: Float) {
+        noiseGateKneeWidth = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+            AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateExpanderThreshold(value: Float) {
+        noiseGateExpanderThreshold = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGateExpanderRatio(value: Float) {
+        noiseGateExpanderRatio = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGatePreGain(value: Float) {
+        noiseGatePreGain = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+        )
+        applyNoiseGate()
+    }
+
+    fun updateNoiseGatePostGain(value: Float) {
+        noiseGatePostGain = sanitize(
+            value,
+            AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+        )
+        applyNoiseGate()
+    }
+
     fun loadProfile(profile: StoredEqProfile) {
         for (i in gains.indices) {
             gains[i] = profile.values.getOrElse(i) { 0f }
@@ -426,7 +824,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             AudioProcessingManager.LIMITER_MAX_POST_GAIN
         )
         limiterAutoGain = profile.limiterAutoGain
+        noiseGateEnabled = profile.noiseGateEnabled
+        noiseGateThreshold = sanitize(
+            profile.noiseGateThreshold,
+            AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+        )
+        noiseGateCutoffFrequency = sanitize(
+            profile.noiseGateCutoffFrequency,
+            AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+        )
+        noiseGateAttackTime = sanitize(
+            profile.noiseGateAttackTime,
+            AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+            AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+        )
+        noiseGateReleaseTime = sanitize(
+            profile.noiseGateReleaseTime,
+            AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+            AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+        )
+        noiseGateHoldTime = sanitize(
+            profile.noiseGateHoldTime,
+            AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+        )
+        noiseGateRatio = sanitize(
+            profile.noiseGateRatio,
+            AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+        )
+        noiseGateKneeWidth = sanitize(
+            profile.noiseGateKneeWidth,
+            AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+            AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+        )
+        noiseGateExpanderThreshold = sanitize(
+            profile.noiseGateExpanderThreshold,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+        )
+        noiseGateExpanderRatio = sanitize(
+            profile.noiseGateExpanderRatio,
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+        )
+        noiseGatePreGain = sanitize(
+            profile.noiseGatePreGain,
+            AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+        )
+        noiseGatePostGain = sanitize(
+            profile.noiseGatePostGain,
+            AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+        )
         AudioProcessingManager.setGains(gains.toList())
+        AudioProcessingManager.setNoiseGate(
+            noiseGateEnabled,
+            noiseGateThreshold,
+            noiseGateCutoffFrequency,
+            noiseGateAttackTime,
+            noiseGateReleaseTime,
+            noiseGateHoldTime,
+            noiseGateRatio,
+            noiseGateKneeWidth,
+            noiseGateExpanderThreshold,
+            noiseGateExpanderRatio,
+            noiseGatePreGain,
+            noiseGatePostGain
+        )
         AudioProcessingManager.setLimiter(
             limiterEnabled,
             limiterThreshold,
@@ -467,7 +946,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 limiterReleaseTime = limiterReleaseTime,
                 limiterRatio = limiterRatio,
                 limiterPostGain = limiterPostGain,
-                limiterAutoGain = limiterAutoGain
+                limiterAutoGain = limiterAutoGain,
+                noiseGateEnabled = noiseGateEnabled,
+                noiseGateThreshold = noiseGateThreshold,
+                noiseGateCutoffFrequency = noiseGateCutoffFrequency,
+                noiseGateAttackTime = noiseGateAttackTime,
+                noiseGateReleaseTime = noiseGateReleaseTime,
+                noiseGateHoldTime = noiseGateHoldTime,
+                noiseGateRatio = noiseGateRatio,
+                noiseGateKneeWidth = noiseGateKneeWidth,
+                noiseGateExpanderThreshold = noiseGateExpanderThreshold,
+                noiseGateExpanderRatio = noiseGateExpanderRatio,
+                noiseGatePreGain = noiseGatePreGain,
+                noiseGatePostGain = noiseGatePostGain
             )
             activeProfileName = existingName
             profileMessage = "Profile \"$existingName\" overwritten"
@@ -482,7 +973,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     limiterReleaseTime = limiterReleaseTime,
                     limiterRatio = limiterRatio,
                     limiterPostGain = limiterPostGain,
-                    limiterAutoGain = limiterAutoGain
+                    limiterAutoGain = limiterAutoGain,
+                    noiseGateEnabled = noiseGateEnabled,
+                    noiseGateThreshold = noiseGateThreshold,
+                    noiseGateCutoffFrequency = noiseGateCutoffFrequency,
+                    noiseGateAttackTime = noiseGateAttackTime,
+                    noiseGateReleaseTime = noiseGateReleaseTime,
+                    noiseGateHoldTime = noiseGateHoldTime,
+                    noiseGateRatio = noiseGateRatio,
+                    noiseGateKneeWidth = noiseGateKneeWidth,
+                    noiseGateExpanderThreshold = noiseGateExpanderThreshold,
+                    noiseGateExpanderRatio = noiseGateExpanderRatio,
+                    noiseGatePreGain = noiseGatePreGain,
+                    noiseGatePostGain = noiseGatePostGain
                 )
             )
             activeProfileName = trimmed
@@ -513,7 +1016,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             limiterReleaseTime = limiterReleaseTime,
             limiterRatio = limiterRatio,
             limiterPostGain = limiterPostGain,
-            limiterAutoGain = limiterAutoGain
+            limiterAutoGain = limiterAutoGain,
+            noiseGateEnabled = noiseGateEnabled,
+            noiseGateThreshold = noiseGateThreshold,
+            noiseGateCutoffFrequency = noiseGateCutoffFrequency,
+            noiseGateAttackTime = noiseGateAttackTime,
+            noiseGateReleaseTime = noiseGateReleaseTime,
+            noiseGateHoldTime = noiseGateHoldTime,
+            noiseGateRatio = noiseGateRatio,
+            noiseGateKneeWidth = noiseGateKneeWidth,
+            noiseGateExpanderThreshold = noiseGateExpanderThreshold,
+            noiseGateExpanderRatio = noiseGateExpanderRatio,
+            noiseGatePreGain = noiseGatePreGain,
+            noiseGatePostGain = noiseGatePostGain
         )
         activeProfileName = name
         profileModified = false
@@ -575,7 +1090,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     AudioProcessingManager.LIMITER_MIN_POST_GAIN,
                     AudioProcessingManager.LIMITER_MAX_POST_GAIN
                 ),
-                limiterAutoGain = profile.limiterAutoGain
+                limiterAutoGain = profile.limiterAutoGain,
+                noiseGateEnabled = profile.noiseGateEnabled,
+                noiseGateThreshold = sanitize(
+                    profile.noiseGateThreshold,
+                    AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+                ),
+                noiseGateCutoffFrequency = sanitize(
+                    profile.noiseGateCutoffFrequency,
+                    AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+                    AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+                ),
+                noiseGateAttackTime = sanitize(
+                    profile.noiseGateAttackTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+                    AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+                ),
+                noiseGateReleaseTime = sanitize(
+                    profile.noiseGateReleaseTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+                    AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+                ),
+                noiseGateHoldTime = sanitize(
+                    profile.noiseGateHoldTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+                ),
+                noiseGateRatio = sanitize(
+                    profile.noiseGateRatio,
+                    AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+                    AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+                ),
+                noiseGateKneeWidth = sanitize(
+                    profile.noiseGateKneeWidth,
+                    AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+                    AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+                ),
+                noiseGateExpanderThreshold = sanitize(
+                    profile.noiseGateExpanderThreshold,
+                    AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+                ),
+                noiseGateExpanderRatio = sanitize(
+                    profile.noiseGateExpanderRatio,
+                    AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+                    AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+                ),
+                noiseGatePreGain = sanitize(
+                    profile.noiseGatePreGain,
+                    AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+                    AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+                ),
+                noiseGatePostGain = sanitize(
+                    profile.noiseGatePostGain,
+                    AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+                    AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+                )
             )
         }
         uniqueImported.forEach { (key, importedProfile) ->

@@ -8,6 +8,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
 import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.lang.reflect.Type
 
@@ -20,14 +21,28 @@ data class StoredEqProfile(
     var limiterReleaseTime: Float = AudioProcessingManager.LIMITER_DEFAULT_RELEASE,
     var limiterRatio: Float = AudioProcessingManager.LIMITER_DEFAULT_RATIO,
     var limiterPostGain: Float = AudioProcessingManager.LIMITER_DEFAULT_POST_GAIN,
-    var limiterAutoGain: Boolean = true
+    var limiterAutoGain: Boolean = true,
+    var noiseGateEnabled: Boolean = false,
+    var noiseGateThreshold: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD,
+    var noiseGateCutoffFrequency: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF,
+    var noiseGateAttackTime: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK,
+    var noiseGateReleaseTime: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE,
+    var noiseGateHoldTime: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD,
+    var noiseGateRatio: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO,
+    var noiseGateKneeWidth: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE,
+    var noiseGateExpanderThreshold: Float =
+        AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD,
+    var noiseGateExpanderRatio: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO,
+    var noiseGatePreGain: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN,
+    var noiseGatePostGain: Float = AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
 )
 
 data class SectionVisibility(
     var showProfiles: Boolean = true,
     var showGraph: Boolean = true,
     var showSpectrum: Boolean = true,
-    var showLimiter: Boolean = true
+    var showLimiter: Boolean = true,
+    var showNoiseGate: Boolean = true
 )
 
 class PreferenceManager private constructor(context: Context) {
@@ -197,33 +212,182 @@ class PreferenceManager private constructor(context: Context) {
 
     fun getNoiseGate(): NoiseGateData = NoiseGateData(
         enabled = prefs.getBoolean(KEY_GATE_ENABLED, false),
-        threshold = prefs.getFloat(KEY_GATE_THRESHOLD, -60f),
-        ratio = prefs.getFloat(KEY_GATE_RATIO, 20f),
-        attackTime = prefs.getFloat(KEY_GATE_ATTACK, 10f),
-        releaseTime = prefs.getFloat(KEY_GATE_RELEASE, 100f),
-        holdTime = prefs.getFloat(KEY_GATE_HOLD, 50f),
-        kneeWidth = prefs.getFloat(KEY_GATE_KNEE, 0f),
-        preGain = prefs.getFloat(KEY_GATE_PRE_GAIN, 0f),
-        postGain = prefs.getFloat(KEY_GATE_POST_GAIN, 0f),
-        expanderThreshold = prefs.getFloat(KEY_GATE_EXPANDER_THRESHOLD, -90f),
-        expanderRatio = prefs.getFloat(KEY_GATE_EXPANDER_RATIO, 0.5f),
-        cutoffFrequency = prefs.getFloat(KEY_GATE_CUTOFF, 20f)
+        threshold = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_THRESHOLD, AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD),
+            AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+        ),
+        ratio = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_RATIO, AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO),
+            AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+        ),
+        attackTime = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_ATTACK, AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK),
+            AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+            AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+        ),
+        releaseTime = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_RELEASE, AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE),
+            AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+            AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+        ),
+        holdTime = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_HOLD, AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD),
+            AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+        ),
+        kneeWidth = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_KNEE, AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE),
+            AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+            AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+        ),
+        preGain = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_PRE_GAIN, AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN),
+            AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+        ),
+        postGain = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_POST_GAIN, AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN),
+            AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+        ),
+        expanderThreshold = sanitizeFloat(
+            prefs.getFloat(
+                KEY_GATE_EXPANDER_THRESHOLD,
+                AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+            ),
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+        ),
+        expanderRatio = sanitizeFloat(
+            prefs.getFloat(
+                KEY_GATE_EXPANDER_RATIO,
+                AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+            ),
+            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+        ),
+        cutoffFrequency = sanitizeFloat(
+            prefs.getFloat(KEY_GATE_CUTOFF, AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF),
+            AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+            AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+        )
     )
 
     fun saveNoiseGate(data: NoiseGateData) {
         prefs.edit {
             putBoolean(KEY_GATE_ENABLED, data.enabled)
-            putFloat(KEY_GATE_THRESHOLD, data.threshold)
-            putFloat(KEY_GATE_RATIO, data.ratio)
-            putFloat(KEY_GATE_ATTACK, data.attackTime)
-            putFloat(KEY_GATE_RELEASE, data.releaseTime)
-            putFloat(KEY_GATE_HOLD, data.holdTime)
-            putFloat(KEY_GATE_KNEE, data.kneeWidth)
-            putFloat(KEY_GATE_PRE_GAIN, data.preGain)
-            putFloat(KEY_GATE_POST_GAIN, data.postGain)
-            putFloat(KEY_GATE_EXPANDER_THRESHOLD, data.expanderThreshold)
-            putFloat(KEY_GATE_EXPANDER_RATIO, data.expanderRatio)
-            putFloat(KEY_GATE_CUTOFF, data.cutoffFrequency)
+            putFloat(
+                KEY_GATE_THRESHOLD,
+                sanitizeFloat(
+                    data.threshold,
+                    AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+                )
+            )
+            putFloat(
+                KEY_GATE_RATIO,
+                sanitizeFloat(
+                    data.ratio,
+                    AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+                    AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+                )
+            )
+            putFloat(
+                KEY_GATE_ATTACK,
+                sanitizeFloat(
+                    data.attackTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+                    AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+                )
+            )
+            putFloat(
+                KEY_GATE_RELEASE,
+                sanitizeFloat(
+                    data.releaseTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+                    AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+                )
+            )
+            putFloat(
+                KEY_GATE_HOLD,
+                sanitizeFloat(
+                    data.holdTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+                )
+            )
+            putFloat(
+                KEY_GATE_KNEE,
+                sanitizeFloat(
+                    data.kneeWidth,
+                    AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+                    AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+                )
+            )
+            putFloat(
+                KEY_GATE_PRE_GAIN,
+                sanitizeFloat(
+                    data.preGain,
+                    AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+                    AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+                )
+            )
+            putFloat(
+                KEY_GATE_POST_GAIN,
+                sanitizeFloat(
+                    data.postGain,
+                    AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+                    AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+                )
+            )
+            putFloat(
+                KEY_GATE_EXPANDER_THRESHOLD,
+                sanitizeFloat(
+                    data.expanderThreshold,
+                    AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+                )
+            )
+            putFloat(
+                KEY_GATE_EXPANDER_RATIO,
+                sanitizeFloat(
+                    data.expanderRatio,
+                    AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+                    AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+                )
+            )
+            putFloat(
+                KEY_GATE_CUTOFF,
+                sanitizeFloat(
+                    data.cutoffFrequency,
+                    AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+                    AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+                )
+            )
         }
     }
 
@@ -369,6 +533,73 @@ class PreferenceManager private constructor(context: Context) {
                         val autoGain = obj.get("limiterAutoGain")?.takeIf { it.isJsonPrimitive }?.let { el ->
                             runCatching { el.asBoolean }.getOrNull()
                         } ?: true
+                        val noiseGateEnabled = obj.optionalBoolean("noiseGateEnabled", false)
+                        val noiseGateThreshold = obj.optionalFloat(
+                            "noiseGateThreshold",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD
+                        )
+                        val noiseGateCutoff = obj.optionalFloat(
+                            "noiseGateCutoffFrequency",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF,
+                            AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+                            AudioProcessingManager.NOISE_GATE_MAX_CUTOFF
+                        )
+                        val noiseGateAttack = obj.optionalFloat(
+                            "noiseGateAttackTime",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK,
+                            AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+                            AudioProcessingManager.NOISE_GATE_MAX_ATTACK
+                        )
+                        val noiseGateRelease = obj.optionalFloat(
+                            "noiseGateReleaseTime",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE,
+                            AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+                            AudioProcessingManager.NOISE_GATE_MAX_RELEASE
+                        )
+                        val noiseGateHold = obj.optionalFloat(
+                            "noiseGateHoldTime",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD,
+                            AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+                            AudioProcessingManager.NOISE_GATE_MAX_HOLD
+                        )
+                        val noiseGateRatio = obj.optionalFloat(
+                            "noiseGateRatio",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO,
+                            AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+                            AudioProcessingManager.NOISE_GATE_MAX_RATIO
+                        )
+                        val noiseGateKnee = obj.optionalFloat(
+                            "noiseGateKneeWidth",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE,
+                            AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+                            AudioProcessingManager.NOISE_GATE_MAX_KNEE
+                        )
+                        val noiseGateExpanderThreshold = obj.optionalFloat(
+                            "noiseGateExpanderThreshold",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+                            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD
+                        )
+                        val noiseGateExpanderRatio = obj.optionalFloat(
+                            "noiseGateExpanderRatio",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO,
+                            AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+                            AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO
+                        )
+                        val noiseGatePreGain = obj.optionalFloat(
+                            "noiseGatePreGain",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN,
+                            AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+                            AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN
+                        )
+                        val noiseGatePostGain = obj.optionalFloat(
+                            "noiseGatePostGain",
+                            AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN,
+                            AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+                            AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN
+                        )
                         result.add(
                             StoredEqProfile(
                                 name = name,
@@ -379,7 +610,19 @@ class PreferenceManager private constructor(context: Context) {
                                 limiterReleaseTime = release,
                                 limiterRatio = ratio,
                                 limiterPostGain = postGain,
-                                limiterAutoGain = autoGain
+                                limiterAutoGain = autoGain,
+                                noiseGateEnabled = noiseGateEnabled,
+                                noiseGateThreshold = noiseGateThreshold,
+                                noiseGateCutoffFrequency = noiseGateCutoff,
+                                noiseGateAttackTime = noiseGateAttack,
+                                noiseGateReleaseTime = noiseGateRelease,
+                                noiseGateHoldTime = noiseGateHold,
+                                noiseGateRatio = noiseGateRatio,
+                                noiseGateKneeWidth = noiseGateKnee,
+                                noiseGateExpanderThreshold = noiseGateExpanderThreshold,
+                                noiseGateExpanderRatio = noiseGateExpanderRatio,
+                                noiseGatePreGain = noiseGatePreGain,
+                                noiseGatePostGain = noiseGatePostGain
                             )
                         )
                     }
@@ -418,7 +661,74 @@ class PreferenceManager private constructor(context: Context) {
                     AudioProcessingManager.LIMITER_MIN_POST_GAIN,
                     AudioProcessingManager.LIMITER_MAX_POST_GAIN
                 ),
-                limiterAutoGain = profile.limiterAutoGain
+                limiterAutoGain = profile.limiterAutoGain,
+                noiseGateEnabled = profile.noiseGateEnabled,
+                noiseGateThreshold = sanitizeFloat(
+                    profile.noiseGateThreshold,
+                    AudioProcessingManager.NOISE_GATE_MIN_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_THRESHOLD
+                ),
+                noiseGateCutoffFrequency = sanitizeFloat(
+                    profile.noiseGateCutoffFrequency,
+                    AudioProcessingManager.NOISE_GATE_MIN_CUTOFF,
+                    AudioProcessingManager.NOISE_GATE_MAX_CUTOFF,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_CUTOFF
+                ),
+                noiseGateAttackTime = sanitizeFloat(
+                    profile.noiseGateAttackTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_ATTACK,
+                    AudioProcessingManager.NOISE_GATE_MAX_ATTACK,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_ATTACK
+                ),
+                noiseGateReleaseTime = sanitizeFloat(
+                    profile.noiseGateReleaseTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_RELEASE,
+                    AudioProcessingManager.NOISE_GATE_MAX_RELEASE,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_RELEASE
+                ),
+                noiseGateHoldTime = sanitizeFloat(
+                    profile.noiseGateHoldTime,
+                    AudioProcessingManager.NOISE_GATE_MIN_HOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_HOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_HOLD
+                ),
+                noiseGateRatio = sanitizeFloat(
+                    profile.noiseGateRatio,
+                    AudioProcessingManager.NOISE_GATE_MIN_RATIO,
+                    AudioProcessingManager.NOISE_GATE_MAX_RATIO,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_RATIO
+                ),
+                noiseGateKneeWidth = sanitizeFloat(
+                    profile.noiseGateKneeWidth,
+                    AudioProcessingManager.NOISE_GATE_MIN_KNEE,
+                    AudioProcessingManager.NOISE_GATE_MAX_KNEE,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_KNEE
+                ),
+                noiseGateExpanderThreshold = sanitizeFloat(
+                    profile.noiseGateExpanderThreshold,
+                    AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+                ),
+                noiseGateExpanderRatio = sanitizeFloat(
+                    profile.noiseGateExpanderRatio,
+                    AudioProcessingManager.NOISE_GATE_MIN_EXPANDER_RATIO,
+                    AudioProcessingManager.NOISE_GATE_MAX_EXPANDER_RATIO,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_EXPANDER_RATIO
+                ),
+                noiseGatePreGain = sanitizeFloat(
+                    profile.noiseGatePreGain,
+                    AudioProcessingManager.NOISE_GATE_MIN_PRE_GAIN,
+                    AudioProcessingManager.NOISE_GATE_MAX_PRE_GAIN,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_PRE_GAIN
+                ),
+                noiseGatePostGain = sanitizeFloat(
+                    profile.noiseGatePostGain,
+                    AudioProcessingManager.NOISE_GATE_MIN_POST_GAIN,
+                    AudioProcessingManager.NOISE_GATE_MAX_POST_GAIN,
+                    AudioProcessingManager.NOISE_GATE_DEFAULT_POST_GAIN
+                )
             )
         }
         prefs.edit { putString(KEY_EQ_PROFILES, gson.toJson(clean)) }
@@ -428,7 +738,8 @@ class PreferenceManager private constructor(context: Context) {
         showProfiles = prefs.getBoolean(KEY_SHOW_PROFILES_SECTION, true),
         showGraph = prefs.getBoolean(KEY_SHOW_GRAPH_SECTION, true),
         showSpectrum = prefs.getBoolean(KEY_SHOW_SPECTRUM_SECTION, true),
-        showLimiter = prefs.getBoolean(KEY_SHOW_LIMITER_SECTION, true)
+        showLimiter = prefs.getBoolean(KEY_SHOW_LIMITER_SECTION, true),
+        showNoiseGate = prefs.getBoolean(KEY_SHOW_NOISE_GATE_SECTION, true)
     )
 
     fun saveSectionVisibility(visibility: SectionVisibility) {
@@ -437,6 +748,7 @@ class PreferenceManager private constructor(context: Context) {
             putBoolean(KEY_SHOW_GRAPH_SECTION, visibility.showGraph)
             putBoolean(KEY_SHOW_SPECTRUM_SECTION, visibility.showSpectrum)
             putBoolean(KEY_SHOW_LIMITER_SECTION, visibility.showLimiter)
+            putBoolean(KEY_SHOW_NOISE_GATE_SECTION, visibility.showNoiseGate)
         }
     }
 
@@ -450,6 +762,40 @@ class PreferenceManager private constructor(context: Context) {
 
     fun saveRecapEvents(events: List<RecapEvent>) {
         prefs.edit { putString(KEY_RECAP_EVENTS, gson.toJson(events)) }
+    }
+
+    private fun sanitizeFloat(
+        value: Float,
+        min: Float,
+        max: Float,
+        defaultValue: Float
+    ): Float = if (value.isFinite()) value.coerceIn(min, max) else defaultValue
+
+    private fun JsonObject.optionalBoolean(key: String, defaultValue: Boolean): Boolean {
+        val element = get(key) ?: return defaultValue
+        if (element.isJsonNull || !element.isJsonPrimitive ||
+            !element.asJsonPrimitive.isBoolean
+        ) {
+            return defaultValue
+        }
+        return runCatching { element.asBoolean }.getOrDefault(defaultValue)
+    }
+
+    private fun JsonObject.optionalFloat(
+        key: String,
+        defaultValue: Float,
+        min: Float,
+        max: Float
+    ): Float {
+        val element = get(key) ?: return defaultValue
+        if (element.isJsonNull || !element.isJsonPrimitive ||
+            !element.asJsonPrimitive.isNumber
+        ) {
+            return defaultValue
+        }
+        val value = runCatching { element.asDouble }.getOrNull() ?: return defaultValue
+        if (value.isNaN()) return defaultValue
+        return value.coerceIn(min.toDouble(), max.toDouble()).toFloat()
     }
 
     private fun SharedPreferences.getIntOrNull(key: String): Int? =
@@ -543,6 +889,7 @@ class PreferenceManager private constructor(context: Context) {
         private const val KEY_SHOW_GRAPH_SECTION = "show_graph_section"
         private const val KEY_SHOW_SPECTRUM_SECTION = "show_spectrum_section"
         private const val KEY_SHOW_LIMITER_SECTION = "show_limiter_section"
+        private const val KEY_SHOW_NOISE_GATE_SECTION = "show_noise_gate_section"
         private const val KEY_RECAP_EVENTS = "recap_events"
 
         @Volatile private var instanceRef: PreferenceManager? = null

@@ -14,12 +14,13 @@ Clean-room Android rebuild of `AI Equalizer_1.62.apk`, now using package `com.ai
   1. header + master EQ switch,
   2. DSP status line (`ACTIVE` / `INACTIVE` / `FAILED`, session id, error detail),
   3. collapsible Profiles section (compact header showing active profile and `(modified)`; full controls appear only when expanded),
-  4. feature visibility chips (`Profiles On/Off`, `Graph On/Off`, `Spectrum On/Off`, `Limiter On/Off`),
+  4. feature visibility chips (`Profiles On/Off`, `Graph On/Off`, `Spectrum On/Off`, `Limiter On/Off`, `Noise Gate On/Off`),
   5. EQ graph card (about 190dp tall, `+48 dB / 0 dB / -48 dB` scale labels, 0 dB line, curve, point per band),
   6. Live Spectrum card,
   7. tall 31-band fader card,
-  8. Limiter card.
-- Display chips and Profiles/Graph/Spectrum/Limiter visibility are persisted in SharedPreferences. They are display-only: hiding Spectrum does not stop spectrum capture, and hiding Limiter/Profiles/Graph does not change DSP state.
+  8. Limiter card,
+  9. Noise Gate card.
+- Display chips and Profiles/Graph/Spectrum/Limiter/Noise Gate visibility are persisted in SharedPreferences. They are display-only: hiding Spectrum does not stop spectrum capture, and hiding Limiter/Noise Gate/Profiles/Graph does not change DSP state.
 - Tapping a dB label above a fader opens manual numeric input for that band: band frequency, signed decimal field accepting dot or comma (`+12.5`, `-3,5`, `0`), validation for `-48..+48 dB`, quick step buttons `-1 / -0.1 / +0.1 / +1`, Apply, Cancel, and decimal numeric keyboard. Apply uses the same `updateBandGain` path as dragging.
 - Limiter values (Threshold, Attack, Release, Ratio, Post Gain) are shown as colored tap-friendly value chips (8dp vertical padding) above their sliders. Manual numeric formatting preserves up to 3 decimals (trimmed) so values like Attack 0.15 ms reopen as 0.15 rather than 0.2; Attack quick steps are `-1 / -0.1 / +0.1 / +1`. Tapping any chip opens a generic manual numeric dialog (`ManualNumberDialog`) with parameter title, signed decimal input accepting dot/comma, exact range validation against `AudioProcessingManager` constants, clear error text, Apply/Cancel, decimal keyboard, and per-parameter step buttons. Apply goes through `updateLimiterThreshold/updateLimiterAttackTime/updateLimiterReleaseTime/updateLimiterRatio/updateLimiterPostGain` so DSP, prefs, profile-modified flag, and spectrum update. Post Gain remains tappable while Auto-gain is ON; the dialog shows the current auto-computed value and explains that applying manual input disables Auto-gain and applies the entered manual value.
 - EQ graph height is ~190dp; faders remain tall (330dp row, 56dp aligned columns), labels are aligned and non-overlapping.
@@ -32,11 +33,11 @@ Clean-room Android rebuild of `AI Equalizer_1.62.apk`, now using package `com.ai
 
 ## DSP path
 
-- `AudioProcessingManager` uses `DynamicsProcessing.Config.Builder(0, 2, preEq=true, 31, mbc=false, 0, postEq=false, 0, limiter=true)` and effect priority `1000`.
+- `AudioProcessingManager` uses `DynamicsProcessing.Config.Builder(0, 2, preEq=true, 31, mbc=true, 1, postEq=false, 0, limiter=true)` and effect priority `1000`. The single MBC band carries the Noise Gate. If MBC creation/apply fails while Noise Gate is off, the manager retries without MBC so EQ/limiter keep working; if Noise Gate is on and MBC fails, DSP reports `FAILED` instead of silently bypassing the gate.
 - Default effect session is `0` (global mix). Every pre-EQ band is configured with `EqBand(true, frequency, gain)` for the exact 31-band list.
-- Master toggle creates/enables the effect for session 0, applies all 31 gains + limiter settings, and starts `AudioProcessingService` as a foreground service. Turning it off disables/releases the effect and stops the service.
+- Master toggle creates/enables the effect for session 0, applies all 31 gains + Noise Gate MBC + limiter settings in Android stage order (pre-EQ -> MBC -> limiter), and starts `AudioProcessingService` as a foreground service. Turning it off disables/releases the effect and stops the service; Noise Gate settings remain saved and are reapplied when master/session changes.
 - `AudioSessionReceiver` handles both `OPEN_AUDIO_EFFECT_CONTROL_SESSION` and `CLOSE_AUDIO_EFFECT_CONTROL_SESSION`; opening a player session attaches the effect to that session and closing releases it and restores session-0 global effect when enabled. The service registers the receiver with `RECEIVER_EXPORTED` on API 33+.
-- After creating/enabling DynamicsProcessing, `hasControl()` is checked; if control is unavailable or limiter/EQ setup throws, the UI reports DSP `FAILED` with a clear message instead of `ACTIVE`.
+- After creating/enabling DynamicsProcessing, `hasControl()` is checked; if control is unavailable or EQ/Noise Gate/limiter setup throws, the UI reports DSP `FAILED` with a clear stage message instead of `ACTIVE`. A later successful EQ or limiter update does not mask a failed Noise Gate stage, and vice versa.
 - `MODIFY_AUDIO_SETTINGS` and `RECORD_AUDIO` are declared in the manifest.
 
 ## Limiter
@@ -54,14 +55,36 @@ Clean-room Android rebuild of `AI Equalizer_1.62.apk`, now using package `com.ai
 - All limiter parameters including `limiterAutoGain` are saved in the existing `limiter_*` preferences, included in saved profiles, and exported/imported in profile JSON. Old JSON or old stored profiles lacking newer limiter fields (including missing auto-gain) load safely with defaults (`threshold -3`, `attack 10`, `release 200`, `ratio 10`, `postGain 0`, `autoGain true`).
 - If limiter configuration/applying fails, DSP status becomes `FAILED` with a `Limiter: ...` message rather than falsely reporting active.
 
+## Noise Gate
+
+- Extracted from target APK `/root/reverse/AI Equalizer_1.62.apk`: the Noise Gate section follows Limiter. Default is disabled. UI order, ranges, defaults, and units are:
+  - Threshold: `-90..0 dB` (default `-60 dB`)
+  - Cutoff Frequency: `20..20000 Hz` (default `20 Hz`)
+  - Attack: `0..1000 ms` (default `10 ms`)
+  - Release: `0..5000 ms` (default `100 ms`)
+  - Hold Time: `0..10000 ms` (default `200 ms`)
+  - Ratio: `1..200:1` (default `20:1`)
+  - Knee Width: `-96..0 dB` (default `-96 dB`)
+  - Expander Threshold: `-120..-20 dB` (default `-90 dB`)
+  - Expander Ratio: `0.1..1` (default `0.5`)
+  - Pre Gain: `-12..+12 dB` (default `0 dB`)
+  - Post Gain: `-12..+12 dB` (default `0 dB`)
+- Target sliders are continuous. In this rebuild every Noise Gate value is also a tap-friendly chip opening the same manual numeric dialog pattern as Limiter/faders, with dot/comma decimal input, exact target-range validation, error text, Apply/Cancel, decimal keyboard, and per-parameter step buttons. Manual step sizes are a rebuild convenience, not target-extracted facts.
+- Target DynamicsProcessing mapping is one MBC band: `MbcBand(true, cutoffFrequency, attackTime, releaseTime, ratio, threshold, kneeWidth, expanderThreshold, expanderRatio, preGain, postGain)` on all channels. The target `expanderThreshold` value is passed into Android's `MbcBand.noiseGateThreshold` parameter. When Noise Gate is off, the rebuild disables the MBC stage and writes the target disabled band `MbcBand(false, 20, 10, 100, 2, -60, 0, -90, 0.5, 0, 0)`.
+- Cutoff Frequency is the upper limit of the single MBC band, exactly as in the target. The target default `20 Hz` therefore processes only the lowest band; set `20000 Hz` for full-range Noise Gate processing.
+- Hold Time is extracted from the target UI/profile/preferences and is persisted/profiled here, but Android `DynamicsProcessing.MbcBand` has no hold parameter and the target also does not pass it to DSP. It is therefore stored, not applied to audio.
+- Knee Width default/range are preserved from the target even though some Android HAL implementations may clamp or reject negative knee values; if the device rejects the MBC band while Noise Gate is on, DSP status becomes `FAILED` with a `Noise Gate: ...` message.
+- Noise Gate settings use the target preference keys (`noise_gate_enabled`, `noise_gate_threshold`, `noise_gate_attack_time`, `noise_gate_release_time`, `noise_gate_hold_time`, `noise_gate_cutoff_frequency`, `noise_gate_ratio`, `noise_gate_knee_width`, `noise_gate_expander_threshold`, `noise_gate_expander_ratio`, `noise_gate_pre_gain`, `noise_gate_post_gain`), are included in saved profiles and profile JSON, and update live on slider/manual/profile changes for session 0 and player sessions. The Noise Gate visibility chip is display-only.
+- Rebuild safety difference from target: target always configures MBC; this rebuild also tries MBC first, but if MBC is unavailable while Noise Gate is off it falls back to a no-MBC effect so EQ/limiter do not regress. Enabling Noise Gate from that fallback recreates the effect with MBC and reports `FAILED` if MBC still cannot be applied.
+
 ## Profiles
 
-- Persistent named profiles stored via `PreferenceManager` (`eq_profiles_31`, simple JSON array with name, 31 gains, and full limiter settings: enabled, threshold, attack, release, ratio, post-gain, auto-gain). Old stored profiles without newer limiter fields are read with safe defaults.
+- Persistent named profiles stored via `PreferenceManager` (`eq_profiles_31`, simple JSON array with name, 31 gains, full limiter settings, and full Noise Gate settings). Old stored profiles without newer limiter/Noise Gate fields are read with safe defaults; missing Noise Gate fields mean Noise Gate off with target defaults.
 - The expanded Profiles section has **Export JSON** and **Import JSON** buttons using Storage Access Framework (`CreateDocument("application/json")` suggested name `ai-equalizer-profiles.json`, and `OpenDocument` accepting `application/json`, `text/plain`, `text/*`). File read/write runs through `ContentResolver` on `Dispatchers.IO`; active gains are not changed by import.
-- Import fully validates JSON before applying anything: required app marker `AI Equalizer`, `formatVersion: 1`, non-empty `profiles` array, non-empty profile names, exactly 31 finite numeric gains per profile (clamped to `-48..48 dB`), and optional limiter fields with safe defaults (`limiterEnabled=false`, `limiterThreshold=-3`, `limiterAttackTime=10`, `limiterReleaseTime=200`, `limiterRatio=10`, `limiterPostGain=0`, `limiterAutoGain=true`). Old JSON containing only `limiterEnabled`/`limiterThreshold` remains valid. Invalid files leave existing profiles untouched and show an error in `profileMessage`. Imported names that match existing user profiles overwrite them; built-in `Flat` entries in the file are skipped and reported, and `Flat` itself stays built-in.
-- Built-in **Flat** profile (all 31 gains 0 dB, limiter off/default threshold) is always present and cannot be deleted or overwritten.
+- Import fully validates JSON before applying anything: required app marker `AI Equalizer`, `formatVersion: 1`, non-empty `profiles` array, non-empty profile names, exactly 31 finite numeric gains per profile (clamped to `-48..48 dB`), and optional limiter fields with safe defaults (`limiterEnabled=false`, `limiterThreshold=-3`, `limiterAttackTime=10`, `limiterReleaseTime=200`, `limiterRatio=10`, `limiterPostGain=0`, `limiterAutoGain=true`). Noise Gate fields are likewise optional with target defaults (`noiseGateEnabled=false`, threshold `-60`, cutoff `20`, attack `10`, release `100`, hold `200`, ratio `20`, knee `-96`, expander threshold `-90`, expander ratio `0.5`, pre/post gain `0`); old JSON without them remains valid, wrong-typed or non-finite Noise Gate fields reject the whole import before anything is applied, and out-of-range numbers are clamped. Invalid files leave existing profiles untouched and show an error in `profileMessage`. Imported names that match existing user profiles overwrite them; built-in `Flat` entries in the file are skipped and reported, and `Flat` itself stays built-in.
+- Built-in **Flat** profile (all 31 gains 0 dB, limiter off/defaults, Noise Gate off/target defaults) is always present and cannot be deleted or overwritten.
 - Save current settings as a named profile; duplicate non-Flat names (case-insensitive) are clearly overwritten and reported. Update Active or per-profile Update overwrites that profile with current settings. Delete removes non-Flat profiles.
-- Loading a profile immediately updates faders, EQ graph, limiter controls, and DSP. Active profile name is shown; manual slider/limiter changes after load mark it `(modified)` without altering the stored profile until explicitly saved/updated.
+- Loading a profile immediately updates faders, EQ graph, limiter controls, Noise Gate controls, and DSP. Active profile name is shown; manual slider/limiter/Noise Gate changes after load mark it `(modified)` without altering the stored profile until explicitly saved/updated.
 - Corrupt/unreadable profile JSON falls back cleanly to built-in Flat without crashing.
 
 ### Profile JSON format (manual editing)
@@ -81,7 +104,19 @@ Clean-room Android rebuild of `AI Equalizer_1.62.apk`, now using package `com.ai
       "limiterReleaseTime": 200.0,
       "limiterRatio": 10.0,
       "limiterPostGain": 0.0,
-      "limiterAutoGain": true
+      "limiterAutoGain": true,
+      "noiseGateEnabled": false,
+      "noiseGateThreshold": -60.0,
+      "noiseGateCutoffFrequency": 20.0,
+      "noiseGateAttackTime": 10.0,
+      "noiseGateReleaseTime": 100.0,
+      "noiseGateHoldTime": 200.0,
+      "noiseGateRatio": 20.0,
+      "noiseGateKneeWidth": -96.0,
+      "noiseGateExpanderThreshold": -90.0,
+      "noiseGateExpanderRatio": 0.5,
+      "noiseGatePreGain": 0.0,
+      "noiseGatePostGain": 0.0
     }
   ]
 }
@@ -90,7 +125,7 @@ Clean-room Android rebuild of `AI Equalizer_1.62.apk`, now using package `com.ai
 - `app`: must be `AI Equalizer` (case-insensitive).
 - `formatVersion`: must be `1`.
 - `exportedAt`: ISO timestamp written on export; not required to be exact for import.
-- `profiles`: array of profile objects. `name` must be a non-empty string. `gains` must contain exactly 31 finite numbers matching the 31 band order; values are clamped to `-48..48`. `limiterEnabled` optional boolean (default `false`); `limiterThreshold` (-30..0, default -3); `limiterAttackTime` (0.1..100 ms, default 10); `limiterReleaseTime` (10..1000 ms, default 200); `limiterRatio` (1..20, default 10); `limiterPostGain` (-12..+12 dB, default 0); `limiterAutoGain` optional boolean (default `true`). All limiter fields are optional for backward compatibility with older JSON files.
+- `profiles`: array of profile objects. `name` must be a non-empty string. `gains` must contain exactly 31 finite numbers matching the 31 band order; values are clamped to `-48..48`. `limiterEnabled` optional boolean (default `false`); `limiterThreshold` (-30..0, default -3); `limiterAttackTime` (0.1..100 ms, default 10); `limiterReleaseTime` (10..1000 ms, default 200); `limiterRatio` (1..20, default 10); `limiterPostGain` (-12..+12 dB, default 0); `limiterAutoGain` optional boolean (default `true`). All limiter fields are optional for backward compatibility with older JSON files. Noise Gate fields are also optional in `formatVersion: 1`: `noiseGateEnabled` boolean default `false`; `noiseGateThreshold` (-90..0 dB, default -60); `noiseGateCutoffFrequency` (20..20000 Hz, default 20); `noiseGateAttackTime` (0..1000 ms, default 10); `noiseGateReleaseTime` (0..5000 ms, default 100); `noiseGateHoldTime` (0..10000 ms, default 200); `noiseGateRatio` (1..200, default 20); `noiseGateKneeWidth` (-96..0 dB, default -96); `noiseGateExpanderThreshold` (-120..-20 dB, default -90); `noiseGateExpanderRatio` (0.1..1, default 0.5); `noiseGatePreGain`/`noiseGatePostGain` (-12..+12 dB, default 0).
 - Built-in `Flat` is exported like any other profile, but is skipped/not overwritten on import.
 
 ## Live spectrum
@@ -101,7 +136,7 @@ Clean-room Android rebuild of `AI Equalizer_1.62.apk`, now using package `com.ai
 - Bars are slimmer rounded bars (18dp wide inside the unchanged 56dp columns), with a proportional corner radius, subtle background grid lines, vertical level gradient (teal/green low, yellow mid, orange/red high), and thin peak markers. Canvas height is 128dp. Visual response uses aggressive rise (`RISE_FACTOR 0.88`) and faster proportional fall (`FALL_FACTOR 0.55`) plus faster proportional peak fall (`PEAK_FALL_FACTOR 0.35`, min step `0.02`) to stay responsive without excessive jitter.
 - Visualizer `samplingRate` is treated as milliHertz: `binHz = (samplingRate / 1000f) / fft.size`. FFT bin 0 (DC) and the second byte (Nyquist) are not treated as an audio real/imag pair: audio bins start at bin 1 (`startBin`/`nearestBin` >= 1). Each band uses a geometric frequency range between neighboring band centers (sqrt of adjacent frequencies) with inclusive-center bin bounds `ceil(lowHz/binHz)` .. `floor(highHz/binHz)`, clamped to `1..bins-1`, and nearest-bin fallback when the range is empty. Ranges of <= 3 bins use the largest magnitude; wider ranges (including high bands) use the average of the top 3 magnitudes to avoid upward bias from reading hundreds of bins.
 - Main-thread backlog is prevented by coalescing spectrum frames: the analyzer stores only the latest pending bands in an `AtomicReference`, schedules at most one main-thread dispatch with an `AtomicBoolean`, and uses a generation counter/release guard so stale callbacks cannot revive or deliver data after release.
-- **Post-EQ compensation estimate**: the raw 31 Visualizer band values are stored separately as raw dB in the ViewModel (`rawSpectrumDb`). Each displayed band is computed in dB as `displayDb = rawDb + faderGainDb` only when master DSP is enabled (when master is off, raw flat level with no gain compensation is shown). If limiter is enabled while master is on, `displayDb` is capped at `limiterThreshold + effectivePostGain` where effective post-gain is the auto-gain result when Auto-gain is on, otherwise the manual post-gain (the output ceiling after threshold limiting plus post-gain). The result is mapped/clamped to `0..1` over a `-60 dB .. +48 dB` display range so large boosts do not automatically peg every bar and `-48 dB` strongly dampens that band. Changing a fader, master, or limiter recomputes the display immediately from the last raw frame even before a new FFT frame arrives.
+- **Post-EQ compensation estimate**: the raw 31 Visualizer band values are stored separately as raw dB in the ViewModel (`rawSpectrumDb`). Each displayed band is computed in dB as `displayDb = rawDb + faderGainDb` only when master DSP is enabled (when master is off, raw flat level with no gain compensation is shown). If limiter is enabled while master is on, `displayDb` is capped at `limiterThreshold + effectivePostGain` where effective post-gain is the auto-gain result when Auto-gain is on, otherwise the manual post-gain (the output ceiling after threshold limiting plus post-gain). The result is mapped/clamped to `0..1` over a `-60 dB .. +48 dB` display range so large boosts do not automatically peg every bar and `-48 dB` strongly dampens that band. Changing a fader, master, limiter, or Noise Gate recomputes the display immediately from the last raw frame even before a new FFT frame arrives. Noise Gate attenuation itself is not modeled in the spectrum estimate; the estimate remains raw dB + fader gain with the limiter ceiling when limiter is on.
 - Honest limitation: Android `Visualizer` on session 0 does not guarantee a post-EQ tap on every device/firmware. The dB gain compensation above makes the displayed spectrum an **estimate of the post-tuning output synchronized with the faders**, not a guaranteed hardware post-DSP measurement.
 - `Visualizer` is released when the feature is turned off, when the activity stops, and when the ViewModel is cleared.
 

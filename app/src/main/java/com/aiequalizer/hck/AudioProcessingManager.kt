@@ -35,6 +35,39 @@ object AudioProcessingManager {
     const val LIMITER_DEFAULT_RELEASE = 200f
     const val LIMITER_DEFAULT_RATIO = 10f
     const val LIMITER_DEFAULT_POST_GAIN = 0f
+    const val NOISE_GATE_MIN_THRESHOLD = -90f
+    const val NOISE_GATE_MAX_THRESHOLD = 0f
+    const val NOISE_GATE_MIN_CUTOFF = 20f
+    const val NOISE_GATE_MAX_CUTOFF = 20000f
+    const val NOISE_GATE_MIN_ATTACK = 0f
+    const val NOISE_GATE_MAX_ATTACK = 1000f
+    const val NOISE_GATE_MIN_RELEASE = 0f
+    const val NOISE_GATE_MAX_RELEASE = 5000f
+    const val NOISE_GATE_MIN_HOLD = 0f
+    const val NOISE_GATE_MAX_HOLD = 10000f
+    const val NOISE_GATE_MIN_RATIO = 1f
+    const val NOISE_GATE_MAX_RATIO = 200f
+    const val NOISE_GATE_MIN_KNEE = -96f
+    const val NOISE_GATE_MAX_KNEE = 0f
+    const val NOISE_GATE_MIN_EXPANDER_THRESHOLD = -120f
+    const val NOISE_GATE_MAX_EXPANDER_THRESHOLD = -20f
+    const val NOISE_GATE_MIN_EXPANDER_RATIO = 0.1f
+    const val NOISE_GATE_MAX_EXPANDER_RATIO = 1f
+    const val NOISE_GATE_MIN_PRE_GAIN = -12f
+    const val NOISE_GATE_MAX_PRE_GAIN = 12f
+    const val NOISE_GATE_MIN_POST_GAIN = -12f
+    const val NOISE_GATE_MAX_POST_GAIN = 12f
+    const val NOISE_GATE_DEFAULT_THRESHOLD = -60f
+    const val NOISE_GATE_DEFAULT_CUTOFF = 20f
+    const val NOISE_GATE_DEFAULT_ATTACK = 10f
+    const val NOISE_GATE_DEFAULT_RELEASE = 100f
+    const val NOISE_GATE_DEFAULT_HOLD = 200f
+    const val NOISE_GATE_DEFAULT_RATIO = 20f
+    const val NOISE_GATE_DEFAULT_KNEE = -96f
+    const val NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD = -90f
+    const val NOISE_GATE_DEFAULT_EXPANDER_RATIO = 0.5f
+    const val NOISE_GATE_DEFAULT_PRE_GAIN = 0f
+    const val NOISE_GATE_DEFAULT_POST_GAIN = 0f
 
     val FREQUENCIES: List<Float> = listOf(
         20f, 25f, 31.5f, 40f, 50f, 63f, 80f, 100f, 125f, 160f,
@@ -56,6 +89,23 @@ object AudioProcessingManager {
     private var limiterReleaseTime = LIMITER_DEFAULT_RELEASE
     private var limiterRatio = LIMITER_DEFAULT_RATIO
     private var limiterPostGain = LIMITER_DEFAULT_POST_GAIN
+    private var processorMbcInUse = false
+    private var eqStageOk = false
+    private var noiseGateStageOk = false
+    private var limiterStageOk = false
+    private var lastFailedStage = ""
+    private var noiseGateEnabled = false
+    private var noiseGateThreshold = NOISE_GATE_DEFAULT_THRESHOLD
+    private var noiseGateCutoffFrequency = NOISE_GATE_DEFAULT_CUTOFF
+    private var noiseGateAttackTime = NOISE_GATE_DEFAULT_ATTACK
+    private var noiseGateReleaseTime = NOISE_GATE_DEFAULT_RELEASE
+    private var noiseGateHoldTime = NOISE_GATE_DEFAULT_HOLD
+    private var noiseGateRatio = NOISE_GATE_DEFAULT_RATIO
+    private var noiseGateKneeWidth = NOISE_GATE_DEFAULT_KNEE
+    private var noiseGateExpanderThreshold = NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+    private var noiseGateExpanderRatio = NOISE_GATE_DEFAULT_EXPANDER_RATIO
+    private var noiseGatePreGain = NOISE_GATE_DEFAULT_PRE_GAIN
+    private var noiseGatePostGain = NOISE_GATE_DEFAULT_POST_GAIN
 
     var dspStatus by mutableStateOf(DspStatus())
         private set
@@ -77,14 +127,16 @@ object AudioProcessingManager {
     @Synchronized
     fun setGains(values: List<Float>) {
         for (i in 0 until BAND_COUNT) {
-            gains[i] = values.getOrElse(i) { 0f }.coerceIn(MIN_GAIN, MAX_GAIN)
+            gains[i] = sanitize(values.getOrElse(i) { 0f }, MIN_GAIN, MAX_GAIN, 0f)
         }
         if (dspEnabled) {
-            if (processor == null || processorSessionId != activeSessionId) {
+            if (processor == null || processorSessionId != activeSessionId ||
+                (noiseGateEnabled && !processorMbcInUse)
+            ) {
                 releaseProcessorLocked()
                 createEffectLocked()
             } else {
-                if (applyAllGainsLocked()) setProcessorEnabledLocked()
+                if (applyAllStagesLocked()) setProcessorEnabledLocked()
             }
         }
     }
@@ -92,7 +144,7 @@ object AudioProcessingManager {
     @Synchronized
     fun updateBandGain(index: Int, gain: Float) {
         if (index !in 0 until BAND_COUNT) return
-        val value = gain.coerceIn(MIN_GAIN, MAX_GAIN)
+        val value = sanitize(gain, MIN_GAIN, MAX_GAIN, 0f)
         gains[index] = value
         if (!dspEnabled) return
         if (processor == null || processorSessionId != activeSessionId) {
@@ -107,7 +159,9 @@ object AudioProcessingManager {
                 DynamicsProcessing.EqBand(true, FREQUENCIES[index], value)
             )
         } catch (t: Throwable) {
-            markFailedLocked(t)
+            eqStageOk = false
+            lastFailedStage = "EQ"
+            markFailedLocked(t, "EQ")
         }
     }
 
@@ -121,29 +175,136 @@ object AudioProcessingManager {
         postGain: Float
     ) {
         limiterEnabled = enabled
-        limiterThreshold = threshold.coerceIn(LIMITER_MIN_THRESHOLD, LIMITER_MAX_THRESHOLD)
-        limiterAttackTime = attackTime.coerceIn(LIMITER_MIN_ATTACK, LIMITER_MAX_ATTACK)
-        limiterReleaseTime = releaseTime.coerceIn(LIMITER_MIN_RELEASE, LIMITER_MAX_RELEASE)
-        limiterRatio = ratio.coerceIn(LIMITER_MIN_RATIO, LIMITER_MAX_RATIO)
-        limiterPostGain = postGain.coerceIn(LIMITER_MIN_POST_GAIN, LIMITER_MAX_POST_GAIN)
+        limiterThreshold = sanitize(
+            threshold,
+            LIMITER_MIN_THRESHOLD,
+            LIMITER_MAX_THRESHOLD,
+            LIMITER_DEFAULT_THRESHOLD
+        )
+        limiterAttackTime = sanitize(
+            attackTime,
+            LIMITER_MIN_ATTACK,
+            LIMITER_MAX_ATTACK,
+            LIMITER_DEFAULT_ATTACK
+        )
+        limiterReleaseTime = sanitize(
+            releaseTime,
+            LIMITER_MIN_RELEASE,
+            LIMITER_MAX_RELEASE,
+            LIMITER_DEFAULT_RELEASE
+        )
+        limiterRatio = sanitize(ratio, LIMITER_MIN_RATIO, LIMITER_MAX_RATIO, LIMITER_DEFAULT_RATIO)
+        limiterPostGain = sanitize(
+            postGain,
+            LIMITER_MIN_POST_GAIN,
+            LIMITER_MAX_POST_GAIN,
+            LIMITER_DEFAULT_POST_GAIN
+        )
         if (!dspEnabled) return
-        if (processor == null || processorSessionId != activeSessionId) {
+        if (processor == null || processorSessionId != activeSessionId ||
+            (noiseGateEnabled && !processorMbcInUse)
+        ) {
             releaseProcessorLocked()
             createEffectLocked()
             return
         }
-        val p = processor ?: return
-        if (applyLimiterLocked()) {
-            if (!p.hasControl()) {
-                releaseProcessorLocked()
-                updateStatusLocked(
-                    active = false,
-                    failed = true,
-                    message = "No control over DynamicsProcessing effect (session $activeSessionId)"
-                )
-            } else {
-                updateStatusLocked(active = true, failed = false, message = "Active")
-            }
+        if (applyNoiseGateLocked() && applyLimiterLocked()) {
+            setProcessorEnabledLocked()
+        }
+    }
+
+    @Synchronized
+    fun setNoiseGate(
+        enabled: Boolean,
+        threshold: Float,
+        cutoffFrequency: Float,
+        attackTime: Float,
+        releaseTime: Float,
+        holdTime: Float,
+        ratio: Float,
+        kneeWidth: Float,
+        expanderThreshold: Float,
+        expanderRatio: Float,
+        preGain: Float,
+        postGain: Float
+    ) {
+        noiseGateEnabled = enabled
+        noiseGateThreshold = sanitize(
+            threshold,
+            NOISE_GATE_MIN_THRESHOLD,
+            NOISE_GATE_MAX_THRESHOLD,
+            NOISE_GATE_DEFAULT_THRESHOLD
+        )
+        noiseGateCutoffFrequency = sanitize(
+            cutoffFrequency,
+            NOISE_GATE_MIN_CUTOFF,
+            NOISE_GATE_MAX_CUTOFF,
+            NOISE_GATE_DEFAULT_CUTOFF
+        )
+        noiseGateAttackTime = sanitize(
+            attackTime,
+            NOISE_GATE_MIN_ATTACK,
+            NOISE_GATE_MAX_ATTACK,
+            NOISE_GATE_DEFAULT_ATTACK
+        )
+        noiseGateReleaseTime = sanitize(
+            releaseTime,
+            NOISE_GATE_MIN_RELEASE,
+            NOISE_GATE_MAX_RELEASE,
+            NOISE_GATE_DEFAULT_RELEASE
+        )
+        noiseGateHoldTime = sanitize(
+            holdTime,
+            NOISE_GATE_MIN_HOLD,
+            NOISE_GATE_MAX_HOLD,
+            NOISE_GATE_DEFAULT_HOLD
+        )
+        noiseGateRatio = sanitize(
+            ratio,
+            NOISE_GATE_MIN_RATIO,
+            NOISE_GATE_MAX_RATIO,
+            NOISE_GATE_DEFAULT_RATIO
+        )
+        noiseGateKneeWidth = sanitize(
+            kneeWidth,
+            NOISE_GATE_MIN_KNEE,
+            NOISE_GATE_MAX_KNEE,
+            NOISE_GATE_DEFAULT_KNEE
+        )
+        noiseGateExpanderThreshold = sanitize(
+            expanderThreshold,
+            NOISE_GATE_MIN_EXPANDER_THRESHOLD,
+            NOISE_GATE_MAX_EXPANDER_THRESHOLD,
+            NOISE_GATE_DEFAULT_EXPANDER_THRESHOLD
+        )
+        noiseGateExpanderRatio = sanitize(
+            expanderRatio,
+            NOISE_GATE_MIN_EXPANDER_RATIO,
+            NOISE_GATE_MAX_EXPANDER_RATIO,
+            NOISE_GATE_DEFAULT_EXPANDER_RATIO
+        )
+        noiseGatePreGain = sanitize(
+            preGain,
+            NOISE_GATE_MIN_PRE_GAIN,
+            NOISE_GATE_MAX_PRE_GAIN,
+            NOISE_GATE_DEFAULT_PRE_GAIN
+        )
+        noiseGatePostGain = sanitize(
+            postGain,
+            NOISE_GATE_MIN_POST_GAIN,
+            NOISE_GATE_MAX_POST_GAIN,
+            NOISE_GATE_DEFAULT_POST_GAIN
+        )
+        if (!dspEnabled) return
+        if (processor == null || processorSessionId != activeSessionId ||
+            (noiseGateEnabled && !processorMbcInUse)
+        ) {
+            releaseProcessorLocked()
+            createEffectLocked()
+            return
+        }
+        if (applyNoiseGateLocked() && applyLimiterLocked()) {
+            setProcessorEnabledLocked()
         }
     }
 
@@ -151,11 +312,13 @@ object AudioProcessingManager {
     fun setEnabled(enabled: Boolean) {
         dspEnabled = enabled
         if (enabled) {
-            if (processor == null || processorSessionId != activeSessionId) {
+            if (processor == null || processorSessionId != activeSessionId ||
+                (noiseGateEnabled && !processorMbcInUse)
+            ) {
                 releaseProcessorLocked()
                 createEffectLocked()
             } else {
-                if (applyAllGainsLocked() && applyLimiterLocked()) setProcessorEnabledLocked()
+                if (applyAllStagesLocked()) setProcessorEnabledLocked()
             }
             startServiceLocked()
         } else {
@@ -219,6 +382,10 @@ object AudioProcessingManager {
     }
 
     private fun createEffectLocked() {
+        createEffectLocked(mbcInUse = true, allowMbcFallback = !noiseGateEnabled)
+    }
+
+    private fun createEffectLocked(mbcInUse: Boolean, allowMbcFallback: Boolean) {
         releaseProcessorLocked()
         val session = activeSessionId
         try {
@@ -227,8 +394,8 @@ object AudioProcessingManager {
                 2,
                 true,
                 BAND_COUNT,
-                false,
-                0,
+                mbcInUse,
+                if (mbcInUse) 1 else 0,
                 false,
                 0,
                 true
@@ -236,34 +403,71 @@ object AudioProcessingManager {
             val dp = DynamicsProcessing(EFFECT_PRIORITY, session, config)
             processor = dp
             processorSessionId = session
-            if (!applyAllGainsLocked()) {
+            processorMbcInUse = mbcInUse
+            if (!applyAllStagesLocked()) {
+                val failure = dspStatus.message
+                val failedStage = lastFailedStage
                 releaseProcessorLocked()
-                return
-            }
-            if (!applyLimiterLocked()) {
-                releaseProcessorLocked()
+                if (allowMbcFallback && mbcInUse && !noiseGateEnabled &&
+                    failedStage == "Noise Gate"
+                ) {
+                    createEffectLocked(mbcInUse = false, allowMbcFallback = false)
+                    if (dspStatus.active) {
+                        updateStatusLocked(
+                            active = true,
+                            failed = false,
+                            message = "Active (Noise Gate MBC unavailable: $failure)"
+                        )
+                    }
+                }
                 return
             }
             dp.setEnabled(true)
             if (!dp.hasControl()) {
                 releaseProcessorLocked()
-                updateStatusLocked(
-                    active = false,
-                    failed = true,
-                    message = "No control over DynamicsProcessing effect (session $session)"
-                )
+                if (allowMbcFallback && mbcInUse && !noiseGateEnabled) {
+                    createEffectLocked(mbcInUse = false, allowMbcFallback = false)
+                } else {
+                    updateStatusLocked(
+                        active = false,
+                        failed = true,
+                        message = if (noiseGateEnabled) {
+                            "Noise Gate: No control over DynamicsProcessing effect " +
+                                "(session $session)"
+                        } else {
+                            "No control over DynamicsProcessing effect (session $session)"
+                        }
+                    )
+                }
             } else {
                 updateStatusLocked(active = true, failed = false, message = "Active")
             }
         } catch (t: Throwable) {
-            processor = null
-            processorSessionId = null
-            markFailedLocked(t)
+            releaseProcessorLocked()
+            if (allowMbcFallback && mbcInUse && !noiseGateEnabled) {
+                createEffectLocked(mbcInUse = false, allowMbcFallback = false)
+                if (dspStatus.active) {
+                    val detail = t.message?.take(120) ?: t.javaClass.simpleName
+                    updateStatusLocked(
+                        active = true,
+                        failed = false,
+                        message = "Active (Noise Gate MBC unavailable: $detail)"
+                    )
+                }
+            } else {
+                markFailedLocked(t, if (noiseGateEnabled) "Noise Gate" else "")
+            }
         }
     }
 
+    private fun applyAllStagesLocked(): Boolean =
+        applyAllGainsLocked() && applyNoiseGateLocked() && applyLimiterLocked()
+
     private fun applyAllGainsLocked(): Boolean {
-        val p = processor ?: return false
+        val p = processor ?: run {
+            eqStageOk = false
+            return false
+        }
         return try {
             for (i in 0 until BAND_COUNT) {
                 p.setPreEqBandAllChannelsTo(
@@ -271,15 +475,79 @@ object AudioProcessingManager {
                     DynamicsProcessing.EqBand(true, FREQUENCIES[i], gains[i])
                 )
             }
+            eqStageOk = true
             true
         } catch (t: Throwable) {
+            eqStageOk = false
+            lastFailedStage = "EQ"
             markFailedLocked(t, "EQ")
             false
         }
     }
 
+    private fun applyNoiseGateLocked(): Boolean {
+        val p = processor ?: run {
+            noiseGateStageOk = false
+            return false
+        }
+        if (!processorMbcInUse) {
+            noiseGateStageOk = !noiseGateEnabled
+            if (noiseGateEnabled) {
+                lastFailedStage = "Noise Gate"
+                markFailedLocked(
+                    IllegalStateException("MBC stage unavailable"),
+                    "Noise Gate"
+                )
+            }
+            return noiseGateStageOk
+        }
+        return try {
+            p.setMbcAllChannelsTo(DynamicsProcessing.Mbc(true, noiseGateEnabled, 1))
+            val band = if (noiseGateEnabled) {
+                DynamicsProcessing.MbcBand(
+                    true,
+                    noiseGateCutoffFrequency,
+                    noiseGateAttackTime,
+                    noiseGateReleaseTime,
+                    noiseGateRatio,
+                    noiseGateThreshold,
+                    noiseGateKneeWidth,
+                    noiseGateExpanderThreshold,
+                    noiseGateExpanderRatio,
+                    noiseGatePreGain,
+                    noiseGatePostGain
+                )
+            } else {
+                DynamicsProcessing.MbcBand(
+                    false,
+                    20f,
+                    10f,
+                    100f,
+                    2f,
+                    -60f,
+                    0f,
+                    -90f,
+                    0.5f,
+                    0f,
+                    0f
+                )
+            }
+            p.setMbcBandAllChannelsTo(0, band)
+            noiseGateStageOk = true
+            true
+        } catch (t: Throwable) {
+            noiseGateStageOk = false
+            lastFailedStage = "Noise Gate"
+            markFailedLocked(t, "Noise Gate")
+            false
+        }
+    }
+
     private fun applyLimiterLocked(): Boolean {
-        val p = processor ?: return false
+        val p = processor ?: run {
+            limiterStageOk = false
+            return false
+        }
         return try {
             val limiter = DynamicsProcessing.Limiter(
                 true,
@@ -292,8 +560,11 @@ object AudioProcessingManager {
                 limiterPostGain
             )
             p.setLimiterAllChannelsTo(limiter)
+            limiterStageOk = true
             true
         } catch (t: Throwable) {
+            limiterStageOk = false
+            lastFailedStage = "Limiter"
             markFailedLocked(t, "Limiter")
             false
         }
@@ -308,15 +579,27 @@ object AudioProcessingManager {
                 updateStatusLocked(
                     active = false,
                     failed = true,
-                    message = "No control over DynamicsProcessing effect (session $activeSessionId)"
+                    message = if (noiseGateEnabled) {
+                        "Noise Gate: No control over DynamicsProcessing effect " +
+                            "(session $activeSessionId)"
+                    } else {
+                        "No control over DynamicsProcessing effect (session $activeSessionId)"
+                    }
                 )
-            } else {
+            } else if (eqStageOk && noiseGateStageOk && limiterStageOk) {
                 updateStatusLocked(active = true, failed = false, message = "Active")
             }
         } catch (t: Throwable) {
+            eqStageOk = false
+            noiseGateStageOk = false
+            limiterStageOk = false
+            lastFailedStage = "Enable"
             markFailedLocked(t, "Enable")
         }
     }
+
+    private fun sanitize(value: Float, min: Float, max: Float, defaultValue: Float): Float =
+        if (value.isFinite()) value.coerceIn(min, max) else defaultValue
 
     private fun markFailedLocked(t: Throwable, context: String = "") {
         val rawDetail = t.message?.take(120) ?: t.javaClass.simpleName
@@ -337,6 +620,11 @@ object AudioProcessingManager {
         val p = processor
         processor = null
         processorSessionId = null
+        processorMbcInUse = false
+        eqStageOk = false
+        noiseGateStageOk = false
+        limiterStageOk = false
+        lastFailedStage = ""
         if (p != null) {
             runCatching { p.setEnabled(false) }
             runCatching { p.release() }
