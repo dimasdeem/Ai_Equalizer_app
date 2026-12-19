@@ -28,6 +28,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -669,6 +672,8 @@ private fun ProfileSection(viewModel: MainViewModel) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
+    var selectedProfileName by remember { mutableStateOf<String?>(null) }
+    var profileMenuExpanded by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -747,6 +752,28 @@ private fun ProfileSection(viewModel: MainViewModel) {
         viewModel.profileModified -> "Active profile: $active (modified)"
         else -> "Active profile: $active"
     }
+    val profileList = viewModel.profiles
+    val selectedProfile = profileList.firstOrNull {
+        selectedProfileName != null && it.name.equals(selectedProfileName, true)
+    } ?: profileList.firstOrNull {
+        active != null && it.name.equals(active, true)
+    } ?: profileList.firstOrNull()
+    LaunchedEffect(profileList.map { it.name }, active, selectedProfileName) {
+        if (selectedProfileName != null &&
+            profileList.none { it.name.equals(selectedProfileName, true) }
+        ) {
+            selectedProfileName = null
+        }
+    }
+    fun profileDisplayLabel(profile: StoredEqProfile): String {
+        val isFlat = profile.name.equals("Flat", true)
+        val isActive = active?.equals(profile.name, true) == true
+        return buildString {
+            if (isActive) append("● ")
+            append(profile.name)
+            if (isFlat) append(" · Built-in")
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -820,36 +847,66 @@ private fun ProfileSection(viewModel: MainViewModel) {
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                viewModel.profiles.forEach { profile ->
-                    val isFlat = profile.name.equals("Flat", true)
-                    val isActive = active?.equals(profile.name, true) == true
-                    Surface(
-                        color = Color(0xFF202A34),
-                        shape = MaterialTheme.shapes.small,
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { profileMenuExpanded = true },
+                        enabled = profileList.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = if (isActive) "● ${profile.name}" else profile.name,
-                                fontWeight = FontWeight.Medium
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Profile", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    selectedProfile?.let { profileDisplayLabel(it) }
+                                        ?: "No profiles",
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                            Text("▾", style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = profileMenuExpanded && profileList.isNotEmpty(),
+                        onDismissRequest = { profileMenuExpanded = false }
+                    ) {
+                        profileList.forEach { profile ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        profileDisplayLabel(profile),
+                                        maxLines = 1
+                                    )
+                                },
+                                onClick = {
+                                    selectedProfileName = profile.name
+                                    profileMenuExpanded = false
+                                }
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                TextButton(onClick = { viewModel.loadProfile(profile) }) {
-                                    Text("Load")
-                                }
-                                if (isFlat) {
-                                    Text("Built-in", style = MaterialTheme.typography.bodySmall)
-                                } else {
-                                    TextButton(onClick = { viewModel.updateProfileWithCurrent(profile) }) {
-                                        Text("Update")
-                                    }
-                                    TextButton(onClick = { viewModel.deleteProfile(profile) }) {
-                                        Text("Delete")
-                                    }
-                                }
+                        }
+                    }
+                }
+                selectedProfile?.let { profile ->
+                    val isFlat = profile.name.equals("Flat", true)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TextButton(onClick = { viewModel.loadProfile(profile) }) {
+                            Text("Load")
+                        }
+                        if (isFlat) {
+                            Text("Built-in", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            TextButton(onClick = { viewModel.updateProfileWithCurrent(profile) }) {
+                                Text("Update")
+                            }
+                            TextButton(onClick = { viewModel.deleteProfile(profile) }) {
+                                Text("Delete")
                             }
                         }
                     }
@@ -1988,8 +2045,26 @@ private fun statusText(status: DspStatus): String {
         status.active -> "ACTIVE"
         else -> "INACTIVE"
     }
-    val detail = if (status.failed && status.message.isNotBlank()) " - ${status.message}" else ""
-    return "DSP: $state | Session ${status.sessionId}$detail"
+    val frameInfo = if (status.active && status.frameDurationMs > 0) {
+        val requested = if (status.requestedFrameDurationMs > 0 &&
+            status.requestedFrameDurationMs != status.frameDurationMs
+        ) {
+            " (requested ${status.requestedFrameDurationMs} ms)"
+        } else {
+            ""
+        }
+        val fallback = if (status.frameFallbackUsed) " [fallback]" else ""
+        " | Frame ${status.frameDurationMs} ms$requested$fallback"
+    } else {
+        ""
+    }
+    val detail = when {
+        status.failed && status.message.isNotBlank() -> " - ${status.message}"
+        status.active && status.message.isNotBlank() &&
+            !status.message.equals("Active", ignoreCase = true) -> " - ${status.message}"
+        else -> ""
+    }
+    return "DSP: $state | Session ${status.sessionId}$frameInfo$detail"
 }
 
 private fun statusColor(status: DspStatus): Color = when {

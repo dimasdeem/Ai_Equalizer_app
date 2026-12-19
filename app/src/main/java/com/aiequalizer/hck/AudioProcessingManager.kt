@@ -11,7 +11,22 @@ data class DspStatus(
     val active: Boolean = false,
     val failed: Boolean = false,
     val sessionId: Int = 0,
-    val message: String = "Inactive"
+    val message: String = "Inactive",
+    val frameDurationMs: Int = 0,
+    val requestedFrameDurationMs: Int = 0,
+    val frameFallbackUsed: Boolean = false
+)
+
+private data class EffectAttempt(
+    val mbcInUse: Boolean,
+    val frameDurationMs: Int,
+    val frameFallbackUsed: Boolean
+)
+
+private data class EffectAttemptResult(
+    val success: Boolean,
+    val failureMessage: String = "",
+    val failedStage: String = ""
 )
 
 object AudioProcessingManager {
@@ -20,6 +35,10 @@ object AudioProcessingManager {
     const val MIN_GAIN = -48f
     const val MAX_GAIN = 48f
     private const val EFFECT_PRIORITY = 1000
+    // 50 ms = one full 20 Hz period (lowest band): better low-frequency resolution,
+    // at the cost of higher latency and slower limiter/Noise Gate response.
+    const val PREFERRED_FRAME_DURATION_MS = 50
+    private const val DEFAULT_FRAME_DURATION_MS = 10
     const val LIMITER_MIN_THRESHOLD = -30f
     const val LIMITER_MAX_THRESHOLD = 0f
     const val LIMITER_MIN_ATTACK = 0.1f
@@ -94,6 +113,10 @@ object AudioProcessingManager {
     private var noiseGateStageOk = false
     private var limiterStageOk = false
     private var lastFailedStage = ""
+    private var processorFrameDurationMs = 0
+    private var processorRequestedFrameDurationMs = 0
+    private var processorFrameFallbackUsed = false
+    private var processorActiveNote = ""
     private var noiseGateEnabled = false
     private var noiseGateThreshold = NOISE_GATE_DEFAULT_THRESHOLD
     private var noiseGateCutoffFrequency = NOISE_GATE_DEFAULT_CUTOFF
@@ -382,81 +405,119 @@ object AudioProcessingManager {
     }
 
     private fun createEffectLocked() {
-        createEffectLocked(mbcInUse = true, allowMbcFallback = !noiseGateEnabled)
-    }
-
-    private fun createEffectLocked(mbcInUse: Boolean, allowMbcFallback: Boolean) {
         releaseProcessorLocked()
-        val session = activeSessionId
-        try {
-            val config = DynamicsProcessing.Config.Builder(
-                0,
-                2,
-                true,
-                BAND_COUNT,
-                mbcInUse,
-                if (mbcInUse) 1 else 0,
-                false,
-                0,
-                true
-            ).build()
-            val dp = DynamicsProcessing(EFFECT_PRIORITY, session, config)
-            processor = dp
-            processorSessionId = session
-            processorMbcInUse = mbcInUse
-            if (!applyAllStagesLocked()) {
-                val failure = dspStatus.message
-                val failedStage = lastFailedStage
-                releaseProcessorLocked()
-                if (allowMbcFallback && mbcInUse && !noiseGateEnabled &&
-                    failedStage == "Noise Gate"
-                ) {
-                    createEffectLocked(mbcInUse = false, allowMbcFallback = false)
-                    if (dspStatus.active) {
-                        updateStatusLocked(
-                            active = true,
-                            failed = false,
-                            message = "Active (Noise Gate MBC unavailable: $failure)"
-                        )
-                    }
-                }
-                return
-            }
-            dp.setEnabled(true)
-            if (!dp.hasControl()) {
-                releaseProcessorLocked()
-                if (allowMbcFallback && mbcInUse && !noiseGateEnabled) {
-                    createEffectLocked(mbcInUse = false, allowMbcFallback = false)
-                } else {
-                    updateStatusLocked(
-                        active = false,
-                        failed = true,
-                        message = if (noiseGateEnabled) {
-                            "Noise Gate: No control over DynamicsProcessing effect " +
-                                "(session $session)"
+        val attempts = mutableListOf(
+            EffectAttempt(
+                mbcInUse = true,
+                frameDurationMs = PREFERRED_FRAME_DURATION_MS,
+                frameFallbackUsed = false
+            ),
+            EffectAttempt(
+                mbcInUse = true,
+                frameDurationMs = DEFAULT_FRAME_DURATION_MS,
+                frameFallbackUsed = true
+            )
+        )
+        if (!noiseGateEnabled) {
+            attempts.add(
+                EffectAttempt(
+                    mbcInUse = false,
+                    frameDurationMs = DEFAULT_FRAME_DURATION_MS,
+                    frameFallbackUsed = true
+                )
+            )
+        }
+        var longFrameFailure: String? = null
+        var mbcFailure: String? = null
+        var lastFailure = ""
+        attempts.forEachIndexed { index, attempt ->
+            val outcome = tryCreateEffectLocked(attempt)
+            if (outcome.success) {
+                val notes = mutableListOf<String>()
+                if (attempt.frameFallbackUsed) {
+                    val reason = longFrameFailure?.takeIf { it.isNotBlank() }
+                    notes.add(
+                        if (reason != null) {
+                            "frame ${attempt.frameDurationMs} ms fallback " +
+                                "(${PREFERRED_FRAME_DURATION_MS} ms attempt failed: $reason)"
                         } else {
-                            "No control over DynamicsProcessing effect (session $session)"
+                            "frame ${attempt.frameDurationMs} ms fallback"
                         }
                     )
                 }
-            } else {
-                updateStatusLocked(active = true, failed = false, message = "Active")
-            }
-        } catch (t: Throwable) {
-            releaseProcessorLocked()
-            if (allowMbcFallback && mbcInUse && !noiseGateEnabled) {
-                createEffectLocked(mbcInUse = false, allowMbcFallback = false)
-                if (dspStatus.active) {
-                    val detail = t.message?.take(120) ?: t.javaClass.simpleName
-                    updateStatusLocked(
-                        active = true,
-                        failed = false,
-                        message = "Active (Noise Gate MBC unavailable: $detail)"
+                if (!attempt.mbcInUse) {
+                    val reason = mbcFailure?.takeIf { it.isNotBlank() }
+                    notes.add(
+                        if (reason != null) {
+                            "Noise Gate MBC unavailable: $reason"
+                        } else {
+                            "Noise Gate MBC unavailable"
+                        }
                     )
                 }
-            } else {
-                markFailedLocked(t, if (noiseGateEnabled) "Noise Gate" else "")
+                processorActiveNote = notes.joinToString("; ")
+                updateStatusLocked(active = true, failed = false, message = "Active")
+                return
             }
+            lastFailure = outcome.failureMessage
+            if (index == 0) longFrameFailure = outcome.failureMessage
+            if (attempt.mbcInUse) mbcFailure = outcome.failureMessage
+        }
+        updateStatusLocked(
+            active = false,
+            failed = true,
+            message = lastFailure.ifBlank { "DynamicsProcessing unavailable" }
+        )
+    }
+
+    private fun tryCreateEffectLocked(attempt: EffectAttempt): EffectAttemptResult {
+        val session = activeSessionId
+        return try {
+            val config = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                2,
+                true,
+                BAND_COUNT,
+                attempt.mbcInUse,
+                if (attempt.mbcInUse) 1 else 0,
+                false,
+                0,
+                true
+            ).setPreferredFrameDuration(attempt.frameDurationMs).build()
+            val dp = DynamicsProcessing(EFFECT_PRIORITY, session, config)
+            processor = dp
+            processorSessionId = session
+            processorMbcInUse = attempt.mbcInUse
+            processorRequestedFrameDurationMs = attempt.frameDurationMs
+            processorFrameFallbackUsed = attempt.frameFallbackUsed
+            processorFrameDurationMs = runCatching {
+                dp.getConfig().getPreferredFrameDuration()
+            }.getOrNull()?.takeIf { it > 0 } ?: attempt.frameDurationMs
+            lastFailedStage = ""
+            if (!applyAllStagesLocked()) {
+                val failure = dspStatus.message
+                val stage = lastFailedStage
+                releaseProcessorLocked()
+                return EffectAttemptResult(false, failure, stage)
+            }
+            dp.setEnabled(true)
+            if (!dp.hasControl()) {
+                val failure = if (noiseGateEnabled) {
+                    "Noise Gate: No control over DynamicsProcessing effect (session $session)"
+                } else {
+                    "No control over DynamicsProcessing effect (session $session)"
+                }
+                val stage = if (noiseGateEnabled) "Noise Gate" else ""
+                releaseProcessorLocked()
+                return EffectAttemptResult(false, failure, stage)
+            }
+            EffectAttemptResult(true)
+        } catch (t: Throwable) {
+            releaseProcessorLocked()
+            val rawDetail = t.message?.take(120) ?: t.javaClass.simpleName
+            val context = if (noiseGateEnabled) "Noise Gate" else ""
+            val failure = if (context.isBlank()) rawDetail else "$context: $rawDetail"
+            EffectAttemptResult(false, failure, context)
         }
     }
 
@@ -608,11 +669,21 @@ object AudioProcessingManager {
     }
 
     private fun updateStatusLocked(active: Boolean, failed: Boolean, message: String) {
+        val resolvedMessage = if (active && !failed && message == "Active" &&
+            processorActiveNote.isNotBlank()
+        ) {
+            "Active (${processorActiveNote})"
+        } else {
+            message
+        }
         dspStatus = DspStatus(
             active = active,
             failed = failed,
             sessionId = activeSessionId,
-            message = message
+            message = resolvedMessage,
+            frameDurationMs = if (active) processorFrameDurationMs else 0,
+            requestedFrameDurationMs = if (active) processorRequestedFrameDurationMs else 0,
+            frameFallbackUsed = active && processorFrameFallbackUsed
         )
     }
 
@@ -625,6 +696,10 @@ object AudioProcessingManager {
         noiseGateStageOk = false
         limiterStageOk = false
         lastFailedStage = ""
+        processorFrameDurationMs = 0
+        processorRequestedFrameDurationMs = 0
+        processorFrameFallbackUsed = false
+        processorActiveNote = ""
         if (p != null) {
             runCatching { p.setEnabled(false) }
             runCatching { p.release() }
