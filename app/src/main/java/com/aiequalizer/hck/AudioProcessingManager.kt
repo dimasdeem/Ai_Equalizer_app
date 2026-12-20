@@ -483,7 +483,7 @@ object AudioProcessingManager {
                 false,
                 0,
                 true
-            ).setPreferredFrameDuration(attempt.frameDurationMs).build()
+            ).setPreferredFrameDuration(attempt.frameDurationMs.toFloat()).build()
             val dp = DynamicsProcessing(EFFECT_PRIORITY, session, config)
             processor = dp
             processorSessionId = session
@@ -492,7 +492,7 @@ object AudioProcessingManager {
             processorFrameFallbackUsed = attempt.frameFallbackUsed
             processorFrameDurationMs = runCatching {
                 dp.getConfig().getPreferredFrameDuration()
-            }.getOrNull()?.takeIf { it > 0 } ?: attempt.frameDurationMs
+            }.getOrNull()?.takeIf { it > 0f }?.toInt() ?: attempt.frameDurationMs
             lastFailedStage = ""
             if (!applyAllStagesLocked()) {
                 val failure = dspStatus.message
