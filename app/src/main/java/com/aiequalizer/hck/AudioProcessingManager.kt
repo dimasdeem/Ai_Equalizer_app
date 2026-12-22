@@ -35,6 +35,10 @@ object AudioProcessingManager {
     const val MIN_GAIN = -48f
     const val MAX_GAIN = 48f
     private const val EFFECT_PRIORITY = 1000
+    private const val HIGH_BAND_TAPER_START_HZ = 1000f
+    private const val HIGH_BAND_TAPER_END_HZ = 12500f
+    private const val HIGH_BAND_TAPER_START_FACTOR = 0.85f
+    private const val HIGH_BAND_TAPER_END_FACTOR = 0.50f
     // 50 ms = one full 20 Hz period (lowest band): better low-frequency resolution,
     // at the cost of higher latency and slower limiter/Noise Gate response.
     const val PREFERRED_FRAME_DURATION_MS = 50
@@ -179,7 +183,7 @@ object AudioProcessingManager {
         try {
             p.setPreEqBandAllChannelsTo(
                 index,
-                DynamicsProcessing.EqBand(true, FREQUENCIES[index], value)
+                DynamicsProcessing.EqBand(true, FREQUENCIES[index], effectiveBandGain(index, value))
             )
         } catch (t: Throwable) {
             eqStageOk = false
@@ -533,7 +537,7 @@ object AudioProcessingManager {
             for (i in 0 until BAND_COUNT) {
                 p.setPreEqBandAllChannelsTo(
                     i,
-                    DynamicsProcessing.EqBand(true, FREQUENCIES[i], gains[i])
+                    DynamicsProcessing.EqBand(true, FREQUENCIES[i], effectiveBandGain(i, gains[i]))
                 )
             }
             eqStageOk = true
@@ -657,6 +661,21 @@ object AudioProcessingManager {
             lastFailedStage = "Enable"
             markFailedLocked(t, "Enable")
         }
+    }
+
+    private fun effectiveBandGain(index: Int, gain: Float): Float {
+        if (gain <= 0f) return gain
+        val frequency = FREQUENCIES.getOrElse(index) { 0f }
+        if (frequency < HIGH_BAND_TAPER_START_HZ || frequency > HIGH_BAND_TAPER_END_HZ) {
+            return gain
+        }
+        val position = (
+            kotlin.math.ln(frequency / HIGH_BAND_TAPER_START_HZ) /
+                kotlin.math.ln(HIGH_BAND_TAPER_END_HZ / HIGH_BAND_TAPER_START_HZ)
+            ).coerceIn(0f, 1f)
+        val factor = HIGH_BAND_TAPER_START_FACTOR +
+            (HIGH_BAND_TAPER_END_FACTOR - HIGH_BAND_TAPER_START_FACTOR) * position
+        return gain * factor
     }
 
     private fun sanitize(value: Float, min: Float, max: Float, defaultValue: Float): Float =
